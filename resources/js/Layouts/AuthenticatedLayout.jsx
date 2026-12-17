@@ -1,9 +1,9 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
-    Activity, Archive, CheckSquare2, ChevronDown, FolderKanban, LayoutDashboard,
+    Activity, Archive, CheckSquare2, ChevronDown, FolderKanban, LayoutDashboard, MessageCircle,
     FileText, LogOut, Menu, Plus, Settings2, ShieldCheck, UsersRound, X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const initials = (name = '', role = '') => {
     const parts = name.split(/\s+/).filter(Boolean);
@@ -14,13 +14,55 @@ const initials = (name = '', role = '') => {
 
 export default function AuthenticatedLayout({ children }) {
     const { user } = usePage().props.auth;
-    const { flash } = usePage().props;
+    const { flash, unreadMessages: sharedUnreadMessages = 0 } = usePage().props;
     const [mobileOpen, setMobileOpen] = useState(false);
     const [profileOpen, setProfileOpen] = useState(false);
+    const [unreadMessages, setUnreadMessages] = useState(sharedUnreadMessages);
+    const [messageNotice, setMessageNotice] = useState('');
+    const previousUnreadMessages = useRef(sharedUnreadMessages);
+    useEffect(() => {
+        setUnreadMessages(sharedUnreadMessages);
+        previousUnreadMessages.current = sharedUnreadMessages;
+    }, [sharedUnreadMessages]);
+    useEffect(() => {
+        let mounted = true;
+        const pollUnreadMessages = async () => {
+            try {
+                const response = await fetch(route('messages.unread-count'), {
+                    headers: { Accept: 'application/json' },
+                    credentials: 'same-origin',
+                });
+                if (response.ok && mounted) {
+                    const data = await response.json();
+                    const nextUnreadCount = data.unread_count ?? 0;
+                    if (nextUnreadCount > previousUnreadMessages.current) {
+                        setMessageNotice('Vous avez reçu un nouveau message.');
+                    }
+                    previousUnreadMessages.current = nextUnreadCount;
+                    setUnreadMessages(nextUnreadCount);
+                }
+            } catch {
+                // The next polling pass will refresh the sidebar count.
+            }
+        };
+        pollUnreadMessages();
+        const interval = window.setInterval(pollUnreadMessages, 15000);
+
+        return () => {
+            mounted = false;
+            window.clearInterval(interval);
+        };
+    }, []);
+    useEffect(() => {
+        if (!messageNotice) return undefined;
+        const timeout = window.setTimeout(() => setMessageNotice(''), 6000);
+        return () => window.clearTimeout(timeout);
+    }, [messageNotice]);
     const nav = [
         { label: 'Vue générale', href: route('dashboard'), active: route().current('dashboard'), icon: LayoutDashboard, section: 'ESPACE DE TRAVAIL' },
         { label: 'Mes tâches', href: route('tasks.index'), active: route().current('tasks.*'), icon: CheckSquare2 },
         { label: 'Projets', href: route('projects.index'), active: route().current('projects.*'), icon: FolderKanban },
+        { label: 'Messages', href: route('messages.index'), active: route().current('messages.*'), icon: MessageCircle },
         ...(user.role === 'collaborator' ? [{ label: 'Mes rapports', href: route('reports.index'), active: route().current('reports.*'), icon: FileText }] : []),
         { label: 'Historique', href: route('history.index'), active: route().current('history.*'), icon: Archive },
         ...(user.role === 'admin' ? [
@@ -47,7 +89,7 @@ export default function AuthenticatedLayout({ children }) {
                         {nav.map(({ label, href, active, icon: Icon, section }, index) => <div key={label}>
                             {section && index > 0 && <div className="mb-2 mt-7 px-3 text-[10px] font-bold tracking-[0.16em] text-blue-200/55">{section}</div>}
                             <Link href={href} onClick={() => setMobileOpen(false)} className={`group flex items-center gap-3 rounded-xl px-3 py-3 text-[13px] font-medium transition ${active ? 'bg-[#2563EB] text-white shadow-lg shadow-blue-950/20' : 'text-blue-100/75 hover:bg-white/8 hover:text-white'}`}>
-                                <Icon size={18} strokeWidth={active ? 2.3 : 1.8} /><span>{label}</span>{label === 'Mes tâches' && <span className="ml-auto rounded-md bg-white/10 px-2 py-0.5 text-[10px] text-blue-100">Kanban</span>}
+                                <Icon size={18} strokeWidth={active ? 2.3 : 1.8} /><span>{label}</span>{label === 'Mes tâches' && <span className="ml-auto rounded-md bg-white/10 px-2 py-0.5 text-[10px] text-blue-100">Kanban</span>}{label === 'Messages' && unreadMessages > 0 && <span className="ml-auto min-w-5 rounded-full bg-rose-500 px-1.5 py-0.5 text-center text-[10px] font-bold text-white">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}
                             </Link>
                         </div>)}
                     </nav>
@@ -57,7 +99,7 @@ export default function AuthenticatedLayout({ children }) {
                     <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-4">
                         <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-blue-400/15 text-blue-200"><ShieldCheck size={18} /></div>
                         <p className="text-xs font-semibold">Espace sécurisé</p>
-                        <p className="mt-1 text-[11px] leading-5 text-blue-100/55">Vos projets et tâches restent privés à votre compte.</p>
+                         <p className="mt-1 text-[11px] leading-5 text-blue-100/55">Vos échanges restent visibles uniquement par leurs participants.</p>
                     </div>
                     <p className="mt-5 px-2 text-[10px] text-blue-100/35">CARREZ TASK MANAGER · V1.0</p>
                 </div>
@@ -91,6 +133,7 @@ export default function AuthenticatedLayout({ children }) {
                     {children}
                 </main>
             </div>
+            {messageNotice && <div role="status" className="fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-medium text-slate-700 shadow-xl"><MessageCircle size={16} className="shrink-0 text-[#2563EB]" /><span className="flex-1">{messageNotice}</span><Link href={route('messages.index')} onClick={() => setMessageNotice('')} className="font-bold text-[#2563EB] hover:text-blue-800">Ouvrir</Link><button type="button" aria-label="Fermer la notification" onClick={() => setMessageNotice('')} className="rounded p-1 text-slate-400 hover:bg-slate-100"><X size={13} /></button></div>}
         </div>
     );
 }

@@ -15,10 +15,21 @@ class TaskController extends Controller
     public function index(Request $request): Response
     {
         $isAdmin = $request->user()->isAdmin();
+        $projects = Project::query();
+        if ($isAdmin) {
+            $projects->where('user_id', $request->user()->id);
+        } else {
+            $projects->visibleTo($request->user());
+        }
+
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:120'],
             'status' => ['nullable', Rule::in(Task::STATUSES)],
-            'project_id' => ['nullable', 'integer'],
+            'project_id' => [
+                'nullable', 'integer',
+                Rule::exists('projects', 'id')->where(fn ($query) => $query
+                    ->whereIn('user_id', (clone $projects)->select('user_id'))),
+            ],
             'due_date' => ['nullable', 'date_format:Y-m-d'],
             'view' => ['nullable', Rule::in(['table', 'kanban'])],
         ]);
@@ -45,11 +56,18 @@ class TaskController extends Controller
             $tasks->whereDate('due_date', $validated['due_date']);
         }
 
-        $projects = Project::query()->where('user_id', $request->user()->id)->orderBy('name');
+        $paginatedTasks = $tasks->latest()->paginate(5)->withQueryString();
 
         return Inertia::render('Tasks/Index', [
-            'tasks' => $tasks->latest()->get(),
-            'projects' => $projects->get(['id', 'name', 'user_id']),
+            'tasks' => $paginatedTasks->items(),
+            'pagination' => [
+                'current_page' => $paginatedTasks->currentPage(),
+                'last_page' => $paginatedTasks->lastPage(),
+                'from' => $paginatedTasks->firstItem(),
+                'to' => $paginatedTasks->lastItem(),
+                'total' => $paginatedTasks->total(),
+            ],
+            'projects' => $projects->with('user:id,name')->orderBy('name')->get(['id', 'name', 'user_id']),
             'isAdmin' => $isAdmin,
             'filters' => [
                 'search' => $validated['search'] ?? '',
@@ -109,7 +127,13 @@ class TaskController extends Controller
     /** @return array<string, mixed> */
     private function validatedData(Request $request): array
     {
-        $userId = $request->user()->id;
+        $user = $request->user();
+        $availableProjects = Project::query();
+        if ($user->isAdmin()) {
+            $availableProjects->where('user_id', $user->id);
+        } else {
+            $availableProjects->visibleTo($user);
+        }
 
         return $request->validate([
             'title' => ['required', 'string', 'max:255'],
@@ -119,7 +143,8 @@ class TaskController extends Controller
             'due_date' => ['nullable', 'date'],
             'project_id' => [
                 'nullable',
-                Rule::exists('projects', 'id')->where(fn ($query) => $query->where('user_id', $userId)),
+                Rule::exists('projects', 'id')->where(fn ($query) => $query
+                    ->whereIn('user_id', $availableProjects->select('user_id'))),
             ],
         ]);
     }

@@ -198,7 +198,8 @@ class TaskManagementTest extends TestCase
         $foreignTask->delete();
 
         $this->actingAs($owner)->get(route('projects.show', $project))
-            ->assertInertia(fn (Assert $page) => $page->component('Projects/Show')->has('project.tasks', 1));
+            ->assertInertia(fn (Assert $page) => $page->component('Projects/Show')
+                ->has('completedTasks.data', 1)->where('stats.total', 1)->where('stats.completed', 1));
         $this->actingAs($owner)->get(route('projects.show', $foreignProject))->assertForbidden();
         $this->actingAs($owner)->get(route('history.index'))
             ->assertInertia(fn (Assert $page) => $page->component('History/Index')->has('tasks', 2)
@@ -208,6 +209,63 @@ class TaskManagementTest extends TestCase
         $this->assertDatabaseHas('tasks', ['id' => $deleted->id, 'deleted_at' => null]);
         $this->actingAs($owner)->get(route('history.index'))
             ->assertInertia(fn (Assert $page) => $page->has('tasks', 1)->where('tasks.0.title', 'Travail réalisé'));
+    }
+
+    public function test_admin_projects_are_shared_for_visibility_and_collaborators_can_add_personal_tasks(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $collaborator = User::factory()->create(['role' => 'collaborator']);
+        $otherCollaborator = User::factory()->create(['role' => 'collaborator']);
+        $adminProject = $admin->projects()->create(['name' => 'Projet administrateur']);
+        $personalProject = $collaborator->projects()->create(['name' => 'Projet personnel']);
+        $privateProject = $otherCollaborator->projects()->create(['name' => 'Projet privé']);
+        $otherCollaborator->tasks()->create([
+            'title' => 'Tâche privée dans le projet admin',
+            'status' => 'todo',
+            'priority' => 'normal',
+            'project_id' => $adminProject->id,
+        ]);
+
+        $this->actingAs($collaborator)->get(route('projects.index'))
+            ->assertInertia(fn (Assert $page) => $page->has('projects', 2)
+                ->where('projects.0.id', $adminProject->id)
+                ->where('projects.0.tasks_count', 0)
+                ->where('projects.1.id', $personalProject->id));
+        $this->actingAs($otherCollaborator)->get(route('projects.index'))
+            ->assertInertia(fn (Assert $page) => $page->has('projects', 2)
+                ->where('projects.0.id', $adminProject->id)
+                ->where('projects.0.tasks_count', 1)
+                ->where('projects.1.id', $privateProject->id));
+
+        $this->actingAs($collaborator)->get(route('tasks.index'))
+            ->assertInertia(fn (Assert $page) => $page->has('projects', 2)
+                ->where('projects.0.id', $adminProject->id)
+                ->where('projects.1.id', $personalProject->id));
+        $this->actingAs($collaborator)->post(route('tasks.store'), [
+            'title' => 'Tâche dans le projet admin',
+            'status' => 'todo',
+            'priority' => 'normal',
+            'project_id' => $adminProject->id,
+        ])->assertRedirect();
+
+        $collaboratorTask = Task::where('title', 'Tâche dans le projet admin')->firstOrFail();
+        $this->assertSame($collaborator->id, $collaboratorTask->user_id);
+        $this->actingAs($collaborator)->get(route('projects.show', $adminProject))
+            ->assertInertia(fn (Assert $page) => $page->has('upcomingTasks.data', 1)
+                ->where('upcomingTasks.data.0.id', $collaboratorTask->id)
+                ->where('stats.total', 1));
+        $this->actingAs($collaborator)->get(route('projects.show', $privateProject))->assertForbidden();
+        $this->actingAs($collaborator)->patch(route('projects.update', $adminProject), ['name' => 'Modification refusée'])
+            ->assertForbidden();
+        $this->actingAs($collaborator)->post(route('tasks.store'), [
+            'title' => 'Tâche dans le projet privé',
+            'status' => 'todo',
+            'priority' => 'normal',
+            'project_id' => $privateProject->id,
+        ])->assertSessionHasErrors('project_id');
+
+        $this->actingAs($collaborator)->get(route('history.index'))
+            ->assertInertia(fn (Assert $page) => $page->has('projects', 2));
     }
 
     public function test_admin_can_filter_history_and_restore_a_collaborators_deleted_task(): void
@@ -339,6 +397,60 @@ class TaskManagementTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->has('project.start_date')->has('project.due_date'));
     }
 
+    public function test_project_task_sections_paginate_independently_while_stats_remain_global(): void
+    {
+        $collaborator = User::factory()->create(['role' => 'collaborator']);
+        $project = $collaborator->projects()->create(['name' => 'Projet avec pagination']);
+
+        foreach (range(1, 6) as $number) {
+            $collaborator->tasks()->create([
+                'title' => "Aujourd’hui {$number}",
+                'status' => 'todo',
+                'priority' => 'normal',
+                'project_id' => $project->id,
+                'due_date' => now()->toDateString(),
+            ]);
+        }
+        foreach (range(1, 7) as $number) {
+            $collaborator->tasks()->create([
+                'title' => "À venir {$number}",
+                'status' => 'in_progress',
+                'priority' => 'normal',
+                'project_id' => $project->id,
+                'due_date' => now()->addDay()->toDateString(),
+            ]);
+        }
+        foreach (range(1, 8) as $number) {
+            $collaborator->tasks()->create([
+                'title' => "Réalisée {$number}",
+                'status' => 'done',
+                'priority' => 'normal',
+                'project_id' => $project->id,
+                'completed_at' => now(),
+            ]);
+        }
+
+        $this->actingAs($collaborator)->get(route('projects.show', [
+            'project' => $project->id,
+            'page_today' => 2,
+            'page_upcoming' => 1,
+            'page_completed' => 2,
+        ]))->assertInertia(fn (Assert $page) => $page->component('Projects/Show')
+            ->has('todayTasks.data', 1)
+            ->where('todayTasks.current_page', 2)
+            ->where('todayTasks.total', 6)
+            ->has('upcomingTasks.data', 5)
+            ->where('upcomingTasks.current_page', 1)
+            ->where('upcomingTasks.total', 7)
+            ->has('completedTasks.data', 3)
+            ->where('completedTasks.current_page', 2)
+            ->where('completedTasks.total', 8)
+            ->where('stats.total', 21)
+            ->where('stats.active', 13)
+            ->where('stats.completed', 8)
+            ->where('stats.progress', 38));
+    }
+
     public function test_completing_a_task_records_the_realization_date_and_reopening_clears_it(): void
     {
         $collaborator = User::factory()->create(['role' => 'collaborator']);
@@ -402,6 +514,61 @@ class TaskManagementTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->has('tasks', 1)->where('tasks.0.id', $personalTask->id));
         $this->actingAs($collaborator)->get(route('tasks.index', ['scope' => 'all']))
             ->assertInertia(fn (Assert $page) => $page->has('tasks', 1)->where('tasks.0.id', $teamTask->id));
+    }
+
+    public function test_task_pages_contain_five_items_and_preserve_filters_and_view_for_both_roles(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $collaborator = User::factory()->create(['role' => 'collaborator']);
+
+        foreach (range(1, 12) as $number) {
+            $admin->tasks()->create([
+                'title' => "Tâche admin {$number}",
+                'status' => 'todo',
+                'priority' => 'normal',
+            ]);
+            $collaborator->tasks()->create([
+                'title' => "Tâche collaborateur {$number}",
+                'status' => 'todo',
+                'priority' => 'normal',
+            ]);
+        }
+
+        foreach ([$admin, $collaborator] as $user) {
+            $this->actingAs($user)->get(route('tasks.index', [
+                'page' => 1,
+                'status' => 'todo',
+                'view' => 'kanban',
+            ]))->assertInertia(fn (Assert $page) => $page
+                ->has('tasks', 5)
+                ->where('pagination.current_page', 1)
+                ->where('pagination.last_page', 3)
+                ->where('pagination.total', 12)
+                ->where('filters.status', 'todo')
+                ->where('filters.view', 'kanban'));
+
+            $this->actingAs($user)->get(route('tasks.index', [
+                'page' => 2,
+                'status' => 'todo',
+                'view' => 'kanban',
+            ]))->assertInertia(fn (Assert $page) => $page
+                ->has('tasks', 5)
+                ->where('pagination.current_page', 2)
+                ->where('pagination.total', 12)
+                ->where('filters.status', 'todo')
+                ->where('filters.view', 'kanban'));
+
+            $this->actingAs($user)->get(route('tasks.index', [
+                'page' => 3,
+                'status' => 'todo',
+                'view' => 'kanban',
+            ]))->assertInertia(fn (Assert $page) => $page
+                ->has('tasks', 2)
+                ->where('pagination.current_page', 3)
+                ->where('pagination.total', 12)
+                ->where('filters.status', 'todo')
+                ->where('filters.view', 'kanban'));
+        }
     }
 
     public function test_admin_permanently_deletes_accounts_without_losing_projects_tasks_or_history(): void

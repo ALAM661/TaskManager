@@ -12,10 +12,13 @@ class ProjectController extends Controller
 {
     public function index(Request $request): Response
     {
-        $projects = Project::query()->with('user:id,name')->withCount('tasks');
+        $projects = Project::query()->with('user:id,name');
 
-        if (! $request->user()->isAdmin()) {
-            $projects->where('user_id', $request->user()->id);
+        if ($request->user()->isAdmin()) {
+            $projects->withCount('tasks');
+        } else {
+            $projects->visibleTo($request->user());
+            $projects->withCount(['tasks' => fn ($tasks) => $tasks->where('user_id', $request->user()->id)]);
         }
 
         return Inertia::render('Projects/Index', [
@@ -27,16 +30,44 @@ class ProjectController extends Controller
 
     public function show(Request $request, Project $project): Response
     {
-        abort_unless($request->user()->isAdmin() || $project->user_id === $request->user()->id, 403);
+        abort_unless($request->user()->isAdmin()
+            || $project->user_id === $request->user()->id
+            || $project->user?->isAdmin(), 403);
 
-        $project->load(['user:id,name', 'tasks' => fn ($query) => $query
+        $project->load('user:id,name');
+
+        $projectTasks = $project->tasks()
             ->when($request->user()->isAdmin() === false, fn ($tasks) => $tasks->where('user_id', $request->user()->id))
-            ->with('user:id,name')->orderBy('due_date')->orderBy('created_at')]);
+            ->with('user:id,name');
+        $today = now()->toDateString();
+        $todayTasks = (clone $projectTasks)->where('status', '<>', 'done')
+            ->whereDate('due_date', $today)
+            ->orderBy('due_date')->orderBy('created_at')
+            ->paginate(5, ['*'], 'page_today')->withQueryString();
+        $upcomingTasks = (clone $projectTasks)->where('status', '<>', 'done')
+            ->where(fn ($query) => $query->whereDate('due_date', '<>', $today)->orWhereNull('due_date'))
+            ->orderBy('due_date')->orderBy('created_at')
+            ->paginate(5, ['*'], 'page_upcoming')->withQueryString();
+        $completedTasks = (clone $projectTasks)->where('status', 'done')
+            ->orderBy('due_date')->orderBy('created_at')
+            ->paginate(5, ['*'], 'page_completed')->withQueryString();
+        $totalTasks = (clone $projectTasks)->count();
+        $activeTasks = (clone $projectTasks)->where('status', '<>', 'done')->count();
+        $completedTaskCount = (clone $projectTasks)->where('status', 'done')->count();
 
         return Inertia::render('Projects/Show', [
             'project' => $project,
             'isAdmin' => $request->user()->isAdmin(),
-            'today' => now()->toDateString(),
+            'today' => $today,
+            'todayTasks' => $todayTasks,
+            'upcomingTasks' => $upcomingTasks,
+            'completedTasks' => $completedTasks,
+            'stats' => [
+                'total' => $totalTasks,
+                'active' => $activeTasks,
+                'completed' => $completedTaskCount,
+                'progress' => $totalTasks > 0 ? (int) round(($completedTaskCount / $totalTasks) * 100) : 0,
+            ],
         ]);
     }
 

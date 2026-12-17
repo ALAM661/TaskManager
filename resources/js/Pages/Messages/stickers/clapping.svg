@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Personnage qui applaudit">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#dcfce7"/><stop offset="1" stop-color="#bbf7d0"/></linearGradient>
+    <linearGradient id="shirt" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#34d399"/><stop offset="1" stop-color="#059669"/></linearGradient>
+    <style>
+      @keyframes clap { 0%,100% { transform: translateX(0) rotate(-8deg); } 50% { transform: translateX(7px) rotate(8deg); } }
+      @keyframes bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+      .hands { transform-origin: 90px 72px; animation: clap .32s ease-in-out infinite; }
+      .person { animation: bounce .65s ease-in-out infinite; }
+    </style>
+  </defs>
+  <circle cx="90" cy="90" r="78" fill="url(#bg)"/>
+  <path d="M63 151q1-25 27-27 26 2 27 27" fill="url(#shirt)" stroke="#fff" stroke-width="4"/>
+  <g class="person">
+    <circle cx="90" cy="88" r="34" fill="#f2b28a" stroke="#fff" stroke-width="4"/>
+    <path d="M56 85q-3-33 31-35 26-1 37 25l-26-10-16 10-23-4" fill="#593d32"/>
+    <circle cx="78" cy="89" r="3" fill="#263238"/><circle cx="102" cy="89" r="3" fill="#263238"/>
+    <path d="M78 101q12 11 24 0" fill="none" stroke="#9f3c4a" stroke-width="4" stroke-linecap="round"/>
+    <path d="M63 115l-14 17m68-17 14 17" stroke="#f2b28a" stroke-width="12" stroke-linecap="round"/>
+  </g>
+  <g class="hands">
+    <path d="M78 65q-8-13-6-23 1-5 5-4 4 0 5 8l2 13m7 6q6-15 13-21 4-3 6 0 3 3-2 9l-10 15" fill="#f2b28a" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M42 53l-8-6m108 9 8-5M43 101l-9 2m111-2 9 2" stroke="#22c55e" stroke-width="4" stroke-linecap="round"/>
+  <path d="M82 34l-2-8m18 8 4-8" stroke="#f59e0b" stroke-width="4" stroke-linecap="round"/>
+</svg>

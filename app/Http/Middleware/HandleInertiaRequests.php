@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Message;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -34,6 +35,7 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $request->user(),
             ],
+            'unreadMessages' => fn () => $request->user() ? Message::unreadCountFor($request->user()) : 0,
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
             ],

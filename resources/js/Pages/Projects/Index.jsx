@@ -1,6 +1,6 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { ArrowUpRight, CalendarDays, Clock3, FolderKanban, MoreHorizontal, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Clock3, FolderKanban, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 const empty = (today) => ({ name: '', description: '', start_date: today, due_date: '' });
@@ -9,6 +9,7 @@ const palette = [
     'from-indigo-500 to-blue-700', 'from-sky-500 to-indigo-700', 'from-blue-700 to-[#0C204D]',
 ];
 const dateLabel = (date) => date ? new Date(`${date.slice(0, 10)}T00:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : 'À définir';
+const normalizeSearch = (value) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('fr');
 const durationLabel = (start, end, today) => {
     if (!start) return 'Durée à définir';
     const from = new Date(`${start.slice(0, 10)}T00:00:00Z`);
@@ -28,7 +29,13 @@ export default function ProjectsIndex({ projects, today }) {
     const currentUser = usePage().props.auth.user;
     const [editing, setEditing] = useState(null);
     const [showForm, setShowForm] = useState(false);
+    const [searchTerm, setSearchTerm] = useState('');
     const { data, setData, post, patch, processing, errors, reset } = useForm(empty(today));
+    const normalizedSearch = normalizeSearch(searchTerm.trim());
+    const filteredProjects = normalizedSearch
+        ? projects.filter((project) => normalizeSearch(`${project.name} ${project.description ?? ''}`).includes(normalizedSearch))
+        : projects;
+    const hasSearch = searchTerm.trim().length > 0;
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
         if (params.get('create') === '1') {
@@ -46,8 +53,18 @@ export default function ProjectsIndex({ projects, today }) {
     return <AuthenticatedLayout>
         <Head title="Projets" />
         <div className="mb-8 flex flex-wrap items-end justify-between gap-5"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-[#2563EB]">Organisation</p><h1 className="mt-2 text-3xl font-bold tracking-tight text-[#0C204D]">Projets</h1><p className="mt-2 text-sm text-slate-500">Un espace clair pour chaque objectif et chaque équipe.</p></div><button onClick={openCreate} className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-3 text-sm font-semibold text-white shadow-md shadow-blue-200 transition hover:bg-blue-700"><Plus size={18} /> Nouveau projet</button></div>
-        <div className="mb-5 flex items-center justify-between"><p className="text-xs text-slate-500"><span className="font-bold text-slate-700">{projects.length}</span> projet{projects.length === 1 ? '' : 's'}</p><span className="inline-flex items-center gap-2 text-xs text-slate-400"><FolderKanban size={15} /> Vos espaces de travail</span></div>
-         {projects.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2563EB]"><FolderKanban size={24} /></span><h2 className="mt-4 text-base font-bold text-[#0C204D]">Aucun projet pour l’instant</h2><p className="mt-1 text-sm text-slate-400">Créez un projet pour commencer à organiser vos tâches.</p><button onClick={openCreate} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white"><Plus size={15} /> Créer mon premier projet</button></div> : <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">{projects.map((project, index) => <article key={project.id} className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_3px_14px_-10px_rgba(15,23,42,.22)] transition hover:-translate-y-0.5 hover:shadow-lg">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-slate-500"><span className="font-bold text-slate-700">{filteredProjects.length}</span> {hasSearch ? `résultat${filteredProjects.length === 1 ? '' : 's'} sur ${projects.length} projet${projects.length === 1 ? '' : 's'}` : `projet${projects.length === 1 ? '' : 's'}`}</p>
+            <div className="flex flex-wrap items-center gap-3">
+                <label className="relative block w-full min-w-[220px] sm:w-64">
+                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input type="search" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Nom ou description" aria-label="Rechercher un projet par nom ou description" className="form-control !py-2 !pl-9" />
+                </label>
+                <button type="button" onClick={() => setSearchTerm('')} disabled={!searchTerm} className="inline-flex h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-500 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"><X size={14} /> Réinitialiser</button>
+                <span className="inline-flex items-center gap-2 text-xs text-slate-400"><FolderKanban size={15} /> Vos espaces de travail</span>
+            </div>
+        </div>
+          {filteredProjects.length === 0 ? projects.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2563EB]"><FolderKanban size={24} /></span><h2 className="mt-4 text-base font-bold text-[#0C204D]">Aucun projet pour l’instant</h2><p className="mt-1 text-sm text-slate-400">Créez un projet pour commencer à organiser vos tâches.</p><button onClick={openCreate} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white"><Plus size={15} /> Créer mon premier projet</button></div> : <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2563EB]"><Search size={22} /></span><h2 className="mt-4 text-base font-bold text-[#0C204D]">Aucun projet trouvé</h2><p className="mt-1 text-sm text-slate-400">Essayez un autre nom ou une autre description.</p><button type="button" onClick={() => setSearchTerm('')} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white"><X size={14} /> Réinitialiser la recherche</button></div> : <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">{filteredProjects.map((project, index) => <article key={project.id} className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_3px_14px_-10px_rgba(15,23,42,.22)] transition hover:-translate-y-0.5 hover:shadow-lg">
             <div className={`relative h-[112px] overflow-hidden bg-gradient-to-br ${palette[index % palette.length]} px-5 py-4`}><span className="absolute -right-7 -top-14 h-44 w-44 rounded-full border border-white/15" /><span className="absolute right-8 top-10 h-24 w-24 rounded-full border border-white/15" /><div className="relative flex items-start justify-between"><span className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/20 bg-white/15 text-white backdrop-blur"><FolderKanban size={20} /></span>{project.user_id === currentUser.id && <button title="Modifier le projet" onClick={() => openEdit(project)} className="rounded-lg p-2 text-white/80 hover:bg-white/15 hover:text-white"><MoreHorizontal size={19} /></button>}</div></div>
                 <div className="p-5"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate text-base font-bold text-[#0C204D]">{project.name}</h2>{project.user_id !== currentUser.id && <p className="mt-1 text-[10px] text-slate-400">Responsable : {project.user?.name ?? project.owner_name ?? 'Compte supprimé'}</p>}</div><span className="shrink-0 rounded-lg bg-blue-50 px-2.5 py-1.5 text-[10px] font-semibold text-[#2563EB]">{project.tasks_count} tâche{project.tasks_count === 1 ? '' : 's'}</span></div>
                 <p className="mt-3 min-h-[38px] text-xs leading-5 text-slate-500">{project.description || 'Aucune description pour le moment.'}</p>

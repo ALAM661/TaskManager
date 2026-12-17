@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Cœur souriant">
+  <defs><linearGradient id="heart" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fb7185"/><stop offset="1" stop-color="#e11d48"/></linearGradient></defs>
+  <circle cx="90" cy="90" r="76" fill="#ffe4e6"/>
+  <path d="M90 146S35 113 35 72c0-25 33-37 55-9 22-28 55-16 55 9 0 41-55 74-55 74z" fill="url(#heart)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+  <circle cx="75" cy="83" r="4" fill="#881337"/><circle cx="105" cy="83" r="4" fill="#881337"/>
+  <path d="M78 99q12 13 24 0" fill="none" stroke="#881337" stroke-width="4" stroke-linecap="round"/>
+  <path d="M48 54l-8-7m93 8 8-6M49 111l-7 4m98-6 7 3" stroke="#fb7185" stroke-width="4" stroke-linecap="round"/>
+</svg>

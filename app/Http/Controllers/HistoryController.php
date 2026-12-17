@@ -16,11 +16,20 @@ class HistoryController extends Controller
     public function index(Request $request): Response
     {
         $isAdmin = $request->user()->isAdmin();
+        $projects = Project::query();
+        if (! $isAdmin) {
+            $projects->visibleTo($request->user());
+        }
+
         $filters = $request->validate([
             'date_from' => ['nullable', 'date_format:Y-m-d'],
             'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
             'user_id' => [$isAdmin ? 'nullable' : 'prohibited', 'integer', Rule::exists('users', 'id')],
-            'project_id' => ['nullable', 'integer', Rule::exists('projects', 'id')],
+            'project_id' => [
+                'nullable', 'integer',
+                Rule::exists('projects', 'id')->where(fn ($query) => $query
+                    ->whereIn('user_id', (clone $projects)->select('user_id'))),
+            ],
         ]);
 
         $tasks = Task::withTrashed()->with(['user:id,name', 'project:id,name'])
@@ -44,14 +53,9 @@ class HistoryController extends Controller
                 ->orWhere(fn ($events) => $events->whereDate('deleted_at', '>=', $from)->whereDate('deleted_at', '<=', $to)));
         }
 
-        $projects = Project::query()->orderBy('name');
-        if (! $isAdmin) {
-            $projects->where('user_id', $request->user()->id);
-        }
-
         return Inertia::render('History/Index', [
             'tasks' => $tasks->orderByDesc('deleted_at')->orderByDesc('completed_at')->get(),
-            'projects' => $projects->get(['id', 'name']),
+            'projects' => $projects->orderBy('name')->get(['id', 'name']),
             'users' => $isAdmin ? User::query()->orderBy('name')->get(['id', 'name', 'is_active']) : [],
             'filters' => [
                 'date_from' => $filters['date_from'] ?? '',

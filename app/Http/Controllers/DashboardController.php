@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Project;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -39,7 +40,7 @@ class DashboardController extends Controller
             'stats' => $stats,
             'recentTasks' => $recentTasks,
             'isAdmin' => $isAdmin,
-            'hasProjects' => $isAdmin ? null : $request->user()->projects()->exists(),
+            'hasProjects' => $isAdmin ? null : Project::query()->visibleTo($request->user())->exists(),
             'activeUsers' => $isAdmin ? User::where('is_active', true)->count() : null,
         ]);
     }

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Personnage en fête">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ede9fe"/><stop offset="1" stop-color="#ddd6fe"/></linearGradient></defs>
+  <circle cx="90" cy="90" r="77" fill="url(#bg)"/>
+  <path d="M55 145q6-31 35-31t35 31" fill="#8b5cf6" stroke="#fff" stroke-width="5"/>
+  <circle cx="90" cy="83" r="38" fill="#f1b58d" stroke="#fff" stroke-width="5"/>
+  <path d="M52 80q-1-38 36-39 31-1 42 30l-20-10-20 8-20-3z" fill="#43302b"/>
+  <path d="M74 82l9 3m23-3-9 3" stroke="#312e81" stroke-width="5" stroke-linecap="round"/>
+  <path d="M78 97q12 18 24 0" fill="none" stroke="#9f3c4a" stroke-width="4" stroke-linecap="round"/>
+  <path d="M57 47l-8-8m69 3 7-10m-77 87-10 2m96-23 10 5m-42-78 3-10" stroke="#f97316" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="43" cy="71" r="4" fill="#22c55e"/><circle cx="137" cy="112" r="5" fill="#ec4899"/><path d="M134 48l7 8-9 2" fill="#38bdf8"/>
+</svg>

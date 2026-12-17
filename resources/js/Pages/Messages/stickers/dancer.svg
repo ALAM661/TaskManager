@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Personnage qui danse">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fae8ff"/><stop offset="1" stop-color="#f5d0fe"/></linearGradient>
+    <linearGradient id="dress" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f472b6"/><stop offset="1" stop-color="#a855f7"/></linearGradient>
+    <style>
+      @keyframes sway { 0%,100% { transform: rotate(-8deg) translateY(0); } 50% { transform: rotate(8deg) translateY(-7px); } }
+      @keyframes arm { 0%,100% { transform: rotate(-15deg); } 50% { transform: rotate(18deg); } }
+      .torso { transform-origin: 90px 104px; animation: sway .9s ease-in-out infinite; }
+      .left { transform-origin: 72px 89px; animation: arm .9s ease-in-out infinite; }
+      .right { transform-origin: 108px 89px; animation: arm .9s ease-in-out infinite reverse; }
+    </style>
+  </defs>
+  <circle cx="90" cy="90" r="78" fill="url(#bg)"/>
+  <path d="M38 129q13-15 26 0t26 0 26 0 26 0" fill="none" stroke="#e879f9" stroke-width="4" stroke-linecap="round"/>
+  <path d="M78 123l-6 28-14 8m38-36 12 26 16 5" fill="none" stroke="#5b21b6" stroke-width="10" stroke-linecap="round"/>
+  <g class="left"><path d="M72 89L53 72 42 57" fill="none" stroke="#f3ad85" stroke-width="9" stroke-linecap="round"/><circle cx="41" cy="55" r="6" fill="#f3ad85"/></g>
+  <g class="right"><path d="M108 89l20-13 12-15" fill="none" stroke="#f3ad85" stroke-width="9" stroke-linecap="round"/><circle cx="142" cy="59" r="6" fill="#f3ad85"/></g>
+  <g class="torso">
+    <path d="M72 83q18-12 36 0l-2 34q-16 10-32 0z" fill="url(#dress)" stroke="#fff" stroke-width="3"/>
+    <circle cx="90" cy="56" r="22" fill="#f3ad85" stroke="#fff" stroke-width="4"/>
+    <path d="M69 56q-2-26 22-27 21 0 23 22l-14-10-12 8-18-1" fill="#412c34"/>
+    <circle cx="82" cy="57" r="2.5" fill="#263238"/><circle cx="99" cy="57" r="2.5" fill="#263238"/>
+    <path d="M83 67q8 8 16-1" fill="none" stroke="#a33e49" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <path d="M49 37l4-8m72 20 8-5m-88 77-8 3m84-70 8-7" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+  <path d="M55 93l4 4 4-4m53-42 4 4 4-4" fill="none" stroke="#c026d3" stroke-width="3" stroke-linecap="round"/>
+</svg>

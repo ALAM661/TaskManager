@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Étoile brillante">
+  <defs><linearGradient id="star" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fef08a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient></defs>
+  <circle cx="90" cy="90" r="76" fill="#fef9c3"/>
+  <path d="M90 27l16 42 45 3-35 28 12 44-38-25-38 25 12-44-35-28 45-3z" fill="url(#star)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+  <circle cx="82" cy="89" r="3.5" fill="#713f12"/><circle cx="101" cy="89" r="3.5" fill="#713f12"/>
+  <path d="M83 101q9 9 18 0" fill="none" stroke="#713f12" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M38 48l6 7m95 63 8 3m-93 14-4 8m81-112-2 8" stroke="#fbbf24" stroke-width="4" stroke-linecap="round"/>
+</svg>
