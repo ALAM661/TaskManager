@@ -8,6 +8,7 @@ use App\Models\Message;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -50,9 +51,22 @@ class GroupMessagingTest extends TestCase
         $this->actingAs($outsider)->get(route('messages.groups.photo', $group))->assertNotFound();
 
         $this->actingAs($alice)->post(route('messages.groups.store'), [
-            'name' => 'Interdit', 'member_ids' => [$bob->id, $charlie->id],
-        ])->assertForbidden();
-        $this->actingAs($alice)->patch(route('messages.groups.update', $group), [
+            'name' => 'Groupe de Alice', 'member_ids' => [$charlie->id],
+        ])->assertRedirect();
+        $aliceGroup = Conversation::query()->where('created_by', $alice->id)->firstOrFail();
+        $this->assertEqualsCanonicalizing([$alice->id, $charlie->id], $aliceGroup->members()->pluck('users.id')->all());
+        $this->actingAs($alice)->get(route('messages.index', ['view' => 'groups', 'conversation' => $aliceGroup->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selectedGroup.can_manage', true));
+
+        $this->actingAs($alice)->patch(route('messages.groups.update', $aliceGroup), [
+            'name' => 'Groupe Alice modifié', 'member_ids' => [$bob->id],
+        ])->assertRedirect();
+        $this->assertDatabaseHas('conversations', ['id' => $aliceGroup->id, 'name' => 'Groupe Alice modifié']);
+        $this->actingAs($admin)->patch(route('messages.groups.update', $aliceGroup), [
+            'name' => 'Groupe supervisé', 'member_ids' => [$alice->id, $charlie->id],
+        ])->assertRedirect();
+        $this->assertDatabaseHas('conversations', ['id' => $aliceGroup->id, 'name' => 'Groupe supervisé', 'created_by' => $alice->id]);
+        $this->actingAs($bob)->patch(route('messages.groups.update', $group), [
             'name' => 'Interdit', 'member_ids' => [$alice->id, $bob->id],
         ])->assertForbidden();
         $this->actingAs($alice)->delete(route('messages.groups.destroy', $group))->assertForbidden();
@@ -185,5 +199,54 @@ class GroupMessagingTest extends TestCase
         $this->assertDatabaseHas('messages', ['id' => $otherMessage->id]);
         Storage::disk('local')->assertMissing($memberPath);
         Storage::disk('local')->assertExists($otherPath);
+    }
+
+    public function test_members_can_leave_group_owner_transfers_to_an_admin_and_empty_groups_are_archived(): void
+    {
+        $supervisor = User::factory()->create(['role' => 'admin']);
+        $creator = User::factory()->create(['role' => 'collaborator']);
+        $adminMember = User::factory()->create(['role' => 'admin']);
+        $collaboratorMember = User::factory()->create(['role' => 'collaborator']);
+        $group = Conversation::query()->create([
+            'type' => Conversation::TYPE_GROUP,
+            'name' => 'Transfert',
+            'created_by' => $creator->id,
+        ]);
+        $group->members()->sync([$creator->id, $adminMember->id, $collaboratorMember->id]);
+        DB::table('conversation_participants')->where('conversation_id', $group->id)->where('user_id', $collaboratorMember->id)
+            ->update(['joined_at' => now()->subDay()]);
+        DB::table('conversation_participants')->where('conversation_id', $group->id)->where('user_id', $adminMember->id)
+            ->update(['joined_at' => now()]);
+        $group->messages()->create(['sender_id' => $creator->id, 'body' => 'Historique à conserver.']);
+
+        $this->actingAs($creator)->delete(route('messages.groups.leave', $group))->assertRedirect();
+        $group->refresh();
+        $this->assertSame($adminMember->id, $group->created_by);
+        $this->assertDatabaseMissing('conversation_participants', ['conversation_id' => $group->id, 'user_id' => $creator->id]);
+        $systemMessage = $group->messages()->where('type', 'system')->firstOrFail();
+        $this->assertSame($adminMember->id, $systemMessage->sender_id);
+        $this->assertStringContainsString($adminMember->name, $systemMessage->body);
+        $this->assertTrue(Message::unreadCountFor($collaboratorMember) > 0);
+
+        $this->actingAs($creator)->get(route('messages.index', ['view' => 'groups']))
+            ->assertInertia(fn (Assert $page) => $page->has('conversations', 0));
+        $this->actingAs($supervisor)->get(route('messages.index', ['view' => 'groups']))
+            ->assertInertia(fn (Assert $page) => $page->has('conversations', 1)->where('conversations.0.id', $group->id));
+
+        $lastCreator = User::factory()->create(['role' => 'collaborator']);
+        $lastMember = User::factory()->create(['role' => 'collaborator']);
+        $emptyingGroup = Conversation::query()->create([
+            'type' => Conversation::TYPE_GROUP,
+            'name' => 'À archiver',
+            'created_by' => $lastCreator->id,
+        ]);
+        $emptyingGroup->members()->sync([$lastCreator->id, $lastMember->id]);
+        $history = $emptyingGroup->messages()->create(['sender_id' => $lastCreator->id, 'body' => 'Message conservé après archivage.']);
+
+        $this->actingAs($lastCreator)->delete(route('messages.groups.leave', $emptyingGroup))->assertRedirect();
+        $this->assertSame($lastMember->id, $emptyingGroup->fresh()->created_by);
+        $this->actingAs($lastMember)->delete(route('messages.groups.leave', $emptyingGroup))->assertRedirect();
+        $this->assertNotNull($emptyingGroup->fresh()->deleted_at);
+        $this->assertDatabaseHas('messages', ['id' => $history->id, 'body' => 'Message conservé après archivage.']);
     }
 }

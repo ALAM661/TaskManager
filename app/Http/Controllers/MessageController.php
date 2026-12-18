@@ -62,9 +62,10 @@ class MessageController extends Controller
             'conversations' => $conversations,
             'users' => User::query()->where('is_active', true)->where('id', '<>', $user->id)
                 ->orderBy('name')->get(['id', 'name', 'role']),
-            'groupCandidates' => $user->isAdmin()
-                ? User::query()->where('id', '<>', $user->id)->orderBy('name')->get(['id', 'name', 'role', 'is_active'])
-                : [],
+            'groupCandidates' => User::query()
+                ->where('id', '<>', $user->id)
+                ->when(! $user->isAdmin(), fn (Builder $members) => $members->where('is_active', true))
+                ->orderBy('name')->get(['id', 'name', 'role', 'is_active']),
             'selectedConversationId' => $selectedConversation?->id,
             'selectedParticipant' => $selectedConversation && ! $readOnlyTeamConversation && ! $selectedConversation->isGroup()
                 ? $this->otherParticipant($selectedConversation, $user) : null,
@@ -83,10 +84,9 @@ class MessageController extends Controller
 
     public function storeGroup(Request $request): RedirectResponse
     {
-        abort_unless($request->user()->isAdmin(), 403);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
-            'member_ids' => ['required', 'array', 'min:2'],
+            'member_ids' => ['required', 'array', 'min:1'],
             'member_ids.*' => ['required', 'integer', 'distinct', Rule::exists('users', 'id')->where('is_active', true)],
             'photo' => ['nullable', 'image', 'max:5120'],
         ]);
@@ -120,11 +120,11 @@ class MessageController extends Controller
 
     public function updateGroup(Request $request, Conversation $group): RedirectResponse
     {
-        abort_unless($request->user()->isAdmin(), 403);
         abort_unless($group->isGroup(), 404);
+        abort_unless($this->canManageGroup($group, $request->user()), 403);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
-            'member_ids' => ['required', 'array', 'min:2'],
+            'member_ids' => ['sometimes', 'array'],
             'member_ids.*' => ['required', 'integer', 'distinct', Rule::exists('users', 'id')->where('is_active', true)],
             'photo' => ['nullable', 'image', 'max:5120'],
         ]);
@@ -133,12 +133,17 @@ class MessageController extends Controller
         $oldPhotoPath = $newPhotoPath ? $group->photo_path : null;
 
         try {
-            DB::transaction(function () use ($data, $newPhotoPath, $group, $request) {
+            $archived = DB::transaction(function () use ($data, $newPhotoPath, $group, $request) {
+                $previousOwnerId = (int) $group->created_by;
+                $previousOwner = $previousOwnerId ? User::withTrashed()->find($previousOwnerId) : null;
                 $group->update([
                     'name' => trim($data['name']),
                     ...($newPhotoPath ? ['photo_path' => $newPhotoPath] : []),
                 ]);
-                $members = [...array_map('intval', $data['member_ids']), (int) ($group->created_by ?? $request->user()->id)];
+                $members = array_map('intval', $data['member_ids'] ?? []);
+                if ($previousOwnerId === (int) $request->user()->id) {
+                    $members[] = (int) $request->user()->id;
+                }
                 $members = array_values(array_unique($members));
                 $existingMemberIds = $group->members()->pluck('users.id')->map(fn ($id) => (int) $id)->all();
                 $newMemberIds = array_diff($members, $existingMemberIds);
@@ -149,6 +154,21 @@ class MessageController extends Controller
                         $group->members()->updateExistingPivot($memberId, ['last_read_message_id' => $latestMessageId]);
                     }
                 }
+
+                if ($previousOwnerId && ! in_array($previousOwnerId, $members, true)) {
+                    $successor = $this->activeGroupSuccessor($group);
+                    if ($successor) {
+                        $group->update(['created_by' => $successor->id]);
+                        $this->announceGroupResponsibilityChange($group, $previousOwner?->name, $successor);
+                    }
+                }
+
+                $archived = ! $group->members()->where('users.is_active', true)->exists();
+                if ($archived) {
+                    $group->delete();
+                }
+
+                return $archived;
             });
         } catch (\Throwable $exception) {
             if ($newPhotoPath) {
@@ -162,8 +182,44 @@ class MessageController extends Controller
             Storage::disk('local')->delete($oldPhotoPath);
         }
 
-        return to_route('messages.index', ['view' => 'groups', 'conversation' => $group->id])
-            ->with('success', 'Groupe mis à jour.');
+        return to_route('messages.index', $archived
+            ? ['view' => 'groups']
+            : ['view' => 'groups', 'conversation' => $group->id])
+            ->with('success', $archived ? 'Groupe archivé. Son historique est conservé.' : 'Groupe mis à jour.');
+    }
+
+    public function leaveGroup(Request $request, Conversation $group): RedirectResponse
+    {
+        abort_unless($group->isGroup(), 404);
+        abort_unless($group->members()->where('users.id', $request->user()->id)->exists(), 404);
+
+        [$archived, $responsibilityTransferred] = DB::transaction(function () use ($group, $request) {
+            $group = Conversation::query()->whereKey($group->id)->lockForUpdate()->firstOrFail();
+            abort_unless($group->members()->where('users.id', $request->user()->id)->exists(), 404);
+
+            $isCreator = (int) $group->created_by === (int) $request->user()->id;
+            $successor = $isCreator ? $this->activeGroupSuccessor($group, (int) $request->user()->id) : null;
+            $group->members()->detach($request->user()->id);
+
+            if ($isCreator && $successor) {
+                $group->update(['created_by' => $successor->id]);
+                $this->announceGroupResponsibilityChange($group, $request->user()->name, $successor);
+            }
+
+            $hasActiveMembers = $group->members()->where('users.is_active', true)->exists();
+            $archived = ! $hasActiveMembers;
+            if ($archived) {
+                $group->delete();
+            }
+
+            return [$archived, $isCreator && $successor !== null];
+        });
+
+        $message = $archived
+            ? 'Groupe archivé. Son historique est conservé.'
+            : ($responsibilityTransferred ? 'Vous avez quitté le groupe. La responsabilité a été transférée.' : 'Vous avez quitté le groupe.');
+
+        return to_route('messages.index', ['view' => 'groups'])->with('success', $message);
     }
 
     public function destroyGroup(Request $request, Conversation $group): RedirectResponse
@@ -530,6 +586,37 @@ class MessageController extends Controller
             ->findOrFail($conversationId);
     }
 
+    private function canManageGroup(Conversation $group, User $user): bool
+    {
+        return $user->isAdmin()
+            || ((int) $group->created_by === (int) $user->id
+                && $group->members()->where('users.id', $user->id)->exists());
+    }
+
+    private function activeGroupSuccessor(Conversation $group, ?int $excludingUserId = null): ?User
+    {
+        return $group->members()
+            ->where('users.is_active', true)
+            ->when($excludingUserId, fn (Builder $members) => $members->where('users.id', '<>', $excludingUserId))
+            ->orderByRaw("CASE WHEN users.role = 'admin' THEN 0 ELSE 1 END")
+            ->orderBy('conversation_participants.joined_at')
+            ->orderBy('users.id')
+            ->first();
+    }
+
+    private function announceGroupResponsibilityChange(Conversation $group, ?string $previousOwnerName, User $newOwner): void
+    {
+        $body = $previousOwnerName
+            ? "{$previousOwnerName} n’est plus responsable. {$newOwner->name} reprend la responsabilité du groupe."
+            : "{$newOwner->name} est le nouveau responsable du groupe.";
+
+        $group->messages()->create([
+            'sender_id' => $newOwner->id,
+            'type' => 'system',
+            'body' => $body,
+        ]);
+    }
+
     private function conversationForMessaging(int|string $conversationId, User $user): Conversation
     {
         $conversation = Conversation::query()->findOrFail($conversationId);
@@ -684,6 +771,9 @@ class MessageController extends Controller
                     'type' => $conversation->type,
                     'view' => $view,
                     'name' => $groupView ? $conversation->name : null,
+                    'created_by' => $groupView ? $conversation->created_by : null,
+                    'can_manage' => $groupView ? $this->canManageGroup($conversation, $user) : false,
+                    'is_member' => $groupView && $conversation->members->contains(fn (User $member) => (int) $member->id === (int) $user->id),
                     'photo_url' => $groupView && $conversation->photo_path
                         ? route('messages.groups.photo', $conversation).'?v='.$conversation->updated_at?->getTimestamp()
                         : null,
@@ -750,7 +840,9 @@ class MessageController extends Controller
             'name' => $group->name,
             'photo_url' => $group->photo_path ? route('messages.groups.photo', $group).'?v='.$group->updated_at?->getTimestamp() : null,
             'member_count' => $group->members->count(),
-            'can_manage' => $user->isAdmin(),
+            'created_by' => $group->created_by,
+            'can_manage' => $this->canManageGroup($group, $user),
+            'is_member' => $group->members->contains(fn (User $member) => (int) $member->id === (int) $user->id),
         ];
     }
 

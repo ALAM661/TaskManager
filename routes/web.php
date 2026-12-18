@@ -28,9 +28,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/messages/updates', [MessageController::class, 'updates'])->middleware('throttle:120,1')->name('messages.updates');
     Route::get('/messages/unread-count', [MessageController::class, 'unreadCount'])->middleware('throttle:120,1')->name('messages.unread-count');
     Route::get('/messages/groups/{group}/photo', [MessageController::class, 'groupPhoto'])->name('messages.groups.photo');
-    Route::post('/messages/groups', [MessageController::class, 'storeGroup'])->middleware('admin')->name('messages.groups.store');
-    Route::patch('/messages/groups/{group}', [MessageController::class, 'updateGroup'])->middleware('admin')->name('messages.groups.update');
+    Route::post('/messages/groups', [MessageController::class, 'storeGroup'])->middleware('throttle:30,1')->name('messages.groups.store');
+    Route::patch('/messages/groups/{group}', [MessageController::class, 'updateGroup'])->middleware('throttle:30,1')->name('messages.groups.update');
     Route::delete('/messages/groups/{group}', [MessageController::class, 'destroyGroup'])->middleware('admin')->name('messages.groups.destroy');
+    Route::delete('/messages/groups/{group}/leave', [MessageController::class, 'leaveGroup'])->middleware('throttle:30,1')->name('messages.groups.leave');
     Route::post('/messages/conversations', [MessageController::class, 'storeConversation'])->middleware('throttle:30,1')->name('messages.conversations.store');
     Route::post('/messages/conversations/{conversation}/messages', [MessageController::class, 'store'])->middleware('throttle:30,1')->name('messages.store');
     Route::patch('/messages/{message}', [MessageController::class, 'updateMessage'])->middleware('throttle:30,1')->name('messages.update');

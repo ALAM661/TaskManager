@@ -2,7 +2,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     ArrowDownToLine, FileText, Image, MessageCircle, Paperclip, Plus, Search, Send,
-    Check, Pencil, Reply, ShieldCheck, Smile, Sticker, Trash2, UsersRound, X,
+    Check, LogOut, Pencil, Reply, ShieldCheck, Smile, Sticker, Trash2, UsersRound, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import runnerSticker from './stickers/runner.svg';
@@ -130,6 +130,7 @@ export default function MessagesIndex({ conversations, users, groupCandidates = 
     const [groupFormOpen, setGroupFormOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState(null);
     const [groupDeleteCandidate, setGroupDeleteCandidate] = useState(null);
+    const [leaveGroupCandidate, setLeaveGroupCandidate] = useState(null);
     const [deleteCandidate, setDeleteCandidate] = useState(null);
     const [replyTarget, setReplyTarget] = useState(null);
     const [picker, setPicker] = useState(null);
@@ -340,10 +341,11 @@ export default function MessagesIndex({ conversations, users, groupCandidates = 
         const groupMembers = group
             ? conversationItems.find((conversation) => conversation.type === 'group' && Number(conversation.id) === Number(group.id))?.participants ?? selectedParticipants
             : [];
+        const currentUserIsCreator = group && Number(group.created_by) === Number(currentUserId);
         setEditingGroup(group);
         setGroupData({
             name: group?.name ?? '',
-            member_ids: groupMembers.filter((participant) => Number(participant.id) !== Number(currentUserId)).map((participant) => participant.id),
+            member_ids: groupMembers.filter((participant) => !currentUserIsCreator || Number(participant.id) !== Number(currentUserId)).map((participant) => participant.id),
             photo: null,
         });
         setGroupFormOpen(true);
@@ -385,6 +387,13 @@ export default function MessagesIndex({ conversations, users, groupCandidates = 
         if (!groupDeleteCandidate) return;
         router.delete(route('messages.groups.destroy', groupDeleteCandidate.id), {
             onSuccess: () => setGroupDeleteCandidate(null),
+        });
+    };
+
+    const leaveGroup = () => {
+        if (!leaveGroupCandidate) return;
+        router.delete(route('messages.groups.leave', leaveGroupCandidate.id), {
+            onSuccess: () => setLeaveGroupCandidate(null),
         });
     };
 
@@ -488,7 +497,7 @@ export default function MessagesIndex({ conversations, users, groupCandidates = 
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-[#2563EB]">Espace privé</p><h1 className="mt-2 text-3xl font-bold tracking-tight text-[#0C204D]">Messages</h1><p className="mt-2 text-sm text-slate-500">Conversations privées et échanges de groupe de l’équipe.</p></div>
             <div className="flex gap-2">
-                {isAdmin && activeView === 'groups' && <button type="button" onClick={() => openGroupForm()} className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-3 text-sm font-semibold text-white shadow-md shadow-blue-200 transition hover:bg-blue-700"><UsersRound size={17} /> Nouveau groupe</button>}
+                {activeView === 'groups' && <button type="button" onClick={() => openGroupForm()} className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-3 text-sm font-semibold text-white shadow-md shadow-blue-200 transition hover:bg-blue-700"><UsersRound size={17} /> Nouveau groupe</button>}
                 <button type="button" onClick={() => setNewConversationOpen(true)} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-600 shadow-sm transition hover:border-blue-200 hover:text-[#2563EB]"><Plus size={17} /> Nouveau message</button>
             </div>
         </div>
@@ -536,7 +545,7 @@ export default function MessagesIndex({ conversations, users, groupCandidates = 
                             <span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><span className="truncate text-xs font-bold text-[#0C204D]">{conversationName}</span>{!isAdmin && latestMessage?.created_at && <span className="shrink-0 text-[9px] text-slate-400">{messageTime(latestMessage.created_at)}</span>}</span><span className="mt-1 block text-[10px] text-slate-400">{groupConversation ? `${participants.length} membres` : teamConversation ? 'Échanges entre collaborateurs' : roleLabel(conversation.participant?.role)}</span>{!isAdmin && <span className="mt-1.5 block truncate text-[11px] text-slate-500">{preview}</span>}</span>
                             {conversation.unread_count > 0 && <span className="mt-1 min-w-5 rounded-full bg-[#2563EB] px-1.5 py-0.5 text-center text-[10px] font-bold text-white">{conversation.unread_count > 99 ? '99+' : conversation.unread_count}</span>}
                         </Link>;
-                    }) : <div className="px-5 py-12 text-center"><span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 text-slate-300">{activeView === 'groups' ? <UsersRound size={21} /> : <MessageCircle size={21} />}</span><p className="mt-3 text-xs font-semibold text-slate-600">{activeView === 'groups' ? 'Aucun groupe' : `Aucune conversation${isAdmin ? ` dans « ${activeView === 'mine' ? 'Mes conversations' : 'Conversations de l’équipe'} »` : ''}`}</p><p className="mt-1 text-[10px] leading-5 text-slate-400">{activeView === 'groups' ? isAdmin ? 'Créez un groupe et ajoutez les membres de l’équipe.' : 'Les groupes auxquels vous participez apparaîtront ici.' : 'Commencez un échange privé avec un membre de l’équipe.'}</p>{isAdmin && activeView === 'groups' ? <button type="button" onClick={() => openGroupForm()} className="mt-4 text-xs font-semibold text-[#2563EB] hover:text-blue-800">Créer un groupe</button> : activeView !== 'groups' && <button type="button" onClick={() => setNewConversationOpen(true)} className="mt-4 text-xs font-semibold text-[#2563EB] hover:text-blue-800">Nouveau message</button>}</div>}
+                    }) : <div className="px-5 py-12 text-center"><span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 text-slate-300">{activeView === 'groups' ? <UsersRound size={21} /> : <MessageCircle size={21} />}</span><p className="mt-3 text-xs font-semibold text-slate-600">{activeView === 'groups' ? 'Aucun groupe' : `Aucune conversation${isAdmin ? ` dans « ${activeView === 'mine' ? 'Mes conversations' : 'Conversations de l’équipe'} »` : ''}`}</p><p className="mt-1 text-[10px] leading-5 text-slate-400">{activeView === 'groups' ? 'Créez un groupe et invitez des membres de l’équipe.' : 'Commencez un échange privé avec un membre de l’équipe.'}</p>{activeView === 'groups' ? <button type="button" onClick={() => openGroupForm()} className="mt-4 text-xs font-semibold text-[#2563EB] hover:text-blue-800">Nouveau groupe</button> : <button type="button" onClick={() => setNewConversationOpen(true)} className="mt-4 text-xs font-semibold text-[#2563EB] hover:text-blue-800">Nouveau message</button>}</div>}
                 </div>
                 <div className="border-t border-slate-100 p-4"><div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2.5 text-[10px] leading-4 text-slate-500"><ShieldCheck size={15} className="shrink-0 text-emerald-600" />{activeView === 'groups' ? 'Les groupes sont visibles uniquement par leurs membres.' : 'Les conversations sont visibles uniquement par leurs deux participants.'}</div></div>
             </aside>
@@ -552,7 +561,7 @@ export default function MessagesIndex({ conversations, users, groupCandidates = 
                         </> : isGroupConversation ? <>
                             <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#0C204D] text-white">{activeGroup.photo_url ? <img src={activeGroup.photo_url} alt="" className="h-full w-full object-cover" /> : <UsersRound size={19} />}</span>
                             <div className="min-w-0"><h2 className="truncate text-sm font-bold text-[#0C204D]">{activeGroup.name}</h2><p className="mt-0.5 truncate text-[10px] text-slate-400">{activeGroup.member_count ?? activeGroupParticipants.length} membres · {activeGroupParticipants.map((participant) => participant.name).join(' · ')}</p></div>
-                            {isAdmin && <div className="ml-auto flex shrink-0 gap-1"><button type="button" title="Modifier le groupe" aria-label="Modifier le groupe" onClick={() => openGroupForm(activeGroup)} className="rounded-lg p-2 text-slate-400 transition hover:bg-blue-50 hover:text-[#2563EB]"><Pencil size={15} /></button><button type="button" title="Supprimer le groupe" aria-label="Supprimer le groupe" onClick={() => setGroupDeleteCandidate(activeGroup)} className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"><Trash2 size={15} /></button></div>}
+                            {(activeGroup.can_manage || isAdmin || activeGroup.is_member) && <div className="ml-auto flex shrink-0 gap-1">{activeGroup.can_manage && <button type="button" title="Modifier le groupe" aria-label="Modifier le groupe" onClick={() => openGroupForm(activeGroup)} className="rounded-lg p-2 text-slate-400 transition hover:bg-blue-50 hover:text-[#2563EB]"><Pencil size={15} /></button>}{isAdmin && <button type="button" title="Supprimer le groupe" aria-label="Supprimer le groupe" onClick={() => setGroupDeleteCandidate(activeGroup)} className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"><Trash2 size={15} /></button>}{activeGroup.is_member && <button type="button" title="Quitter le groupe" aria-label="Quitter le groupe" onClick={() => setLeaveGroupCandidate(activeGroup)} className="rounded-lg p-2 text-slate-400 transition hover:bg-amber-50 hover:text-amber-700"><LogOut size={15} /></button>}</div>}
                         </> : <>
                             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0C204D] text-sm font-bold text-white">{participantInitials(selectedParticipant.name)}</span>
                             <div className="min-w-0"><h2 className="truncate text-sm font-bold text-[#0C204D]">{selectedParticipant.name}</h2><p className="mt-0.5 text-[10px] text-slate-400">{roleLabel(selectedParticipant.role)} · Conversation privée</p></div>
@@ -586,7 +595,7 @@ export default function MessagesIndex({ conversations, users, groupCandidates = 
                             <button type="submit" disabled={processing || (!data.body.trim() && !data.attachment)} className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-blue-200 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"><Send size={14} /> Envoyer</button>
                         </div>
                     </form>}
-                </> : <div className="flex flex-1 flex-col items-center justify-center px-8 py-16 text-center"><span className="flex h-16 w-16 items-center justify-center rounded-[22px] bg-blue-50 text-[#2563EB]"><MessageCircle size={28} /></span><h2 className="mt-5 text-lg font-bold text-[#0C204D]">Vos messages privés</h2><p className="mt-2 max-w-sm text-sm leading-6 text-slate-400">Sélectionnez une conversation ou démarrez un échange privé avec un membre de l’équipe.</p><button type="button" onClick={() => setNewConversationOpen(true)} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white"><Plus size={15} /> Nouveau message</button></div>}
+                </> : <div className="flex flex-1 flex-col items-center justify-center px-8 py-16 text-center"><span className="flex h-16 w-16 items-center justify-center rounded-[22px] bg-blue-50 text-[#2563EB]">{activeView === 'groups' ? <UsersRound size={28} /> : <MessageCircle size={28} />}</span><h2 className="mt-5 text-lg font-bold text-[#0C204D]">{activeView === 'groups' ? 'Vos conversations de groupe' : 'Vos messages privés'}</h2><p className="mt-2 max-w-sm text-sm leading-6 text-slate-400">{activeView === 'groups' ? 'Sélectionnez un groupe ou créez une nouvelle conversation de groupe.' : 'Sélectionnez une conversation ou démarrez un échange privé avec un membre de l’équipe.'}</p><button type="button" onClick={() => activeView === 'groups' ? openGroupForm() : setNewConversationOpen(true)} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white"><Plus size={15} />{activeView === 'groups' ? 'Nouveau groupe' : 'Nouveau message'}</button></div>}
             </div>
         </section>
 
@@ -600,23 +609,26 @@ export default function MessagesIndex({ conversations, users, groupCandidates = 
             </form>
         </div>}
 
-        {groupFormOpen && isAdmin && <div role="dialog" aria-modal="true" aria-labelledby="group-form-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setGroupFormOpen(false); }} className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0C204D]/50 p-4 backdrop-blur-sm">
+        {groupFormOpen && <div role="dialog" aria-modal="true" aria-labelledby="group-form-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setGroupFormOpen(false); }} className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0C204D]/50 p-4 backdrop-blur-sm">
             <form onSubmit={submitGroup} className="my-6 w-full max-w-xl rounded-[24px] border border-white/70 bg-white p-6 shadow-2xl sm:p-8">
                 <div className="mb-6 flex items-start justify-between"><div><span className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB]"><UsersRound size={19} /></span><h2 id="group-form-title" className="text-xl font-bold text-[#0C204D]">{editingGroup ? 'Modifier le groupe' : 'Créer un groupe'}</h2><p className="mt-1 text-xs text-slate-400">Choisissez un nom, une photo et les membres du groupe.</p></div><button type="button" onClick={() => setGroupFormOpen(false)} aria-label="Fermer" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div>
                 <div className="space-y-4">
                     <label className="block text-xs font-semibold text-slate-600">Nom du groupe<input required maxLength="120" value={groupData.name} onChange={(event) => setGroupData('name', event.target.value)} placeholder="Ex. Équipe projet" className="form-control mt-1.5" />{groupErrors.name && <span className="mt-1 block text-[11px] text-rose-600">{groupErrors.name}</span>}</label>
                     <label className="block text-xs font-semibold text-slate-600">Photo du groupe<input type="file" accept="image/*" onChange={(event) => setGroupData('photo', event.target.files?.[0] ?? null)} className="form-control mt-1.5 !py-2 text-xs" />{groupData.photo && <span className="mt-1 block truncate text-[10px] text-slate-400">{groupData.photo.name}</span>}{groupErrors.photo && <span className="mt-1 block text-[11px] text-rose-600">{groupErrors.photo}</span>}</label>
-                    <fieldset><legend className="text-xs font-semibold text-slate-600">Participants <span className="font-normal text-slate-400">(au moins 2)</span></legend><div className="mt-2 max-h-56 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">{groupCandidates.map((member) => {
+                    <fieldset><legend className="text-xs font-semibold text-slate-600">Participants <span className="font-normal text-slate-400">{editingGroup ? '(sélection des membres actifs)' : '(au moins 1 autre membre)'}</span></legend><div className="mt-2 max-h-56 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">{groupCandidates.map((member) => {
                         const selected = groupData.member_ids.some((id) => Number(id) === Number(member.id));
                         return <label key={member.id} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-xs text-slate-600 transition ${member.is_active ? 'cursor-pointer hover:bg-slate-50' : selected ? 'cursor-pointer bg-amber-50/50' : 'cursor-not-allowed opacity-50'}`}><input type="checkbox" checked={selected} disabled={!member.is_active && !selected} onChange={() => setGroupData('member_ids', selected ? groupData.member_ids.filter((id) => Number(id) !== Number(member.id)) : [...groupData.member_ids, member.id])} className="rounded border-slate-300 text-[#2563EB] focus:ring-blue-500" /><span className="min-w-0 flex-1 truncate">{member.name}</span><span className="text-[10px] text-slate-400">{member.is_active ? roleLabel(member.role) : 'Inactif'}</span></label>;
                     })}{groupCandidates.length === 0 && <p className="px-3 py-5 text-center text-xs text-slate-400">Aucun autre membre actif.</p>}</div>{(groupErrors.member_ids || groupErrors['member_ids.0']) && <span className="mt-1 block text-[11px] text-rose-600">{groupErrors.member_ids || groupErrors['member_ids.0'] || 'Sélectionnez au moins deux participants.'}</span>}</fieldset>
+                    {editingGroup && groupData.member_ids.length === 0 && Number(editingGroup.created_by) !== Number(currentUserId) && <p className="rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-800">Aucun membre sélectionné : le groupe sera archivé et son historique conservé.</p>}
                     {editingGroup?.photo_url && !groupData.photo && <div className="flex items-center gap-3 text-[10px] text-slate-400"><img src={editingGroup.photo_url} alt="Photo actuelle du groupe" className="h-10 w-10 rounded-xl object-cover" />Photo actuelle du groupe</div>}
                 </div>
-                <div className="mt-7 flex justify-end gap-2 border-t border-slate-100 pt-5"><button type="button" onClick={() => setGroupFormOpen(false)} className="rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-500 hover:bg-slate-100">Annuler</button><button type="submit" disabled={savingGroup || groupData.member_ids.length < 2} className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50"><Check size={14} />{editingGroup ? 'Enregistrer' : 'Créer le groupe'}</button></div>
+                <div className="mt-7 flex justify-end gap-2 border-t border-slate-100 pt-5"><button type="button" onClick={() => setGroupFormOpen(false)} className="rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-500 hover:bg-slate-100">Annuler</button><button type="submit" disabled={savingGroup || (!editingGroup && groupData.member_ids.length < 1)} className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50"><Check size={14} />{editingGroup ? 'Enregistrer' : 'Créer le groupe'}</button></div>
             </form>
         </div>}
 
         {groupDeleteCandidate && isAdmin && <div role="alertdialog" aria-modal="true" aria-labelledby="delete-group-title" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><section className="w-full max-w-md rounded-3xl border border-white/70 bg-white p-6 shadow-2xl sm:p-7"><div className="mb-5 flex items-start justify-between"><span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-50 text-rose-600"><Trash2 size={20} /></span><button type="button" onClick={() => setGroupDeleteCandidate(null)} aria-label="Fermer" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div><h2 id="delete-group-title" className="text-lg font-bold text-[#0C204D]">Supprimer ce groupe ?</h2><p className="mt-2 text-sm leading-6 text-slate-500">Le groupe « {groupDeleteCandidate.name} » sera retiré des listes des membres. Ses messages existants sont conservés avec le groupe supprimé.</p><div className="mt-6 flex justify-end gap-2 border-t border-slate-100 pt-5"><button type="button" onClick={() => setGroupDeleteCandidate(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">Annuler</button><button type="button" onClick={deleteGroup} className="rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-rose-700">Supprimer le groupe</button></div></section></div>}
+
+        {leaveGroupCandidate && <div role="alertdialog" aria-modal="true" aria-labelledby="leave-group-title" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><section className="w-full max-w-md rounded-3xl border border-white/70 bg-white p-6 shadow-2xl sm:p-7"><div className="mb-5 flex items-start justify-between"><span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-amber-700"><LogOut size={20} /></span><button type="button" onClick={() => setLeaveGroupCandidate(null)} aria-label="Fermer" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div><h2 id="leave-group-title" className="text-lg font-bold text-[#0C204D]">Quitter ce groupe ?</h2><p className="mt-2 text-sm leading-6 text-slate-500">{Number(leaveGroupCandidate.created_by) === Number(currentUserId) ? 'La responsabilité sera transférée à un membre actif restant, en privilégiant un administrateur. Sans membre actif, le groupe sera archivé et son historique conservé.' : 'Vous ne recevrez plus les nouveaux messages de ce groupe.'}</p><div className="mt-6 flex justify-end gap-2 border-t border-slate-100 pt-5"><button type="button" onClick={() => setLeaveGroupCandidate(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">Annuler</button><button type="button" onClick={leaveGroup} className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-700"><LogOut size={14} /> Quitter le groupe</button></div></section></div>}
 
         {deleteCandidate && <div role="dialog" aria-modal="true" aria-labelledby="delete-message-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteCandidate(null); }} className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
             <section className="w-full max-w-md rounded-3xl border border-white/70 bg-white p-6 shadow-2xl sm:p-7">
@@ -637,6 +649,7 @@ function MessageBubble({ message, grouped, showSender, readOnly = false, onDelet
         if (!editing) setEditedBody(message.body ?? '');
     }, [message.body, editing]);
     if (message.deleted_for_everyone) return null;
+    if (message.type === 'system') return <div role="status" className="mx-auto my-3 max-w-[90%] rounded-full border border-blue-100 bg-white/80 px-4 py-2 text-center text-[10px] leading-5 text-slate-500 shadow-sm"><span>{message.body}</span><span className="ml-2 text-slate-400">{messageTime(message.created_at)}</span></div>;
 
     const isImage = message.attachment_mime?.startsWith('image/');
     const isPdf = message.attachment_mime === 'application/pdf';
