@@ -26,45 +26,53 @@ class MessageController extends Controller
         $user = $request->user();
         $filters = $request->validate([
             'conversation' => ['nullable', 'integer'],
-            'view' => $user->isAdmin() ? ['nullable', Rule::in(['mine', 'team'])] : ['prohibited'],
+            'view' => $this->viewRules($user),
         ]);
-        $view = $user->isAdmin() ? ($filters['view'] ?? 'mine') : 'mine';
+        $view = $filters['view'] ?? 'mine';
         $selectedConversation = null;
         $messages = collect();
         $hasOlderMessages = false;
 
         if (! empty($filters['conversation'])) {
-            $selectedConversation = $view === 'team'
-                ? $this->teamConversationForAdmin($filters['conversation'], $user)
-                : $this->conversationForUser($filters['conversation'], $user);
+            $selectedConversation = match ($view) {
+                'team' => $this->teamConversationForAdmin($filters['conversation'], $user),
+                'groups' => $this->groupConversationForUser($filters['conversation'], $user),
+                default => $this->conversationForUser($filters['conversation'], $user),
+            };
             if ($view === 'team') {
                 $this->logTeamConversationConsultation($request, $selectedConversation, 'open');
+            } elseif ($view === 'groups') {
+                $this->markGroupAsRead($selectedConversation, $user);
             } else {
                 $this->markConversationAsRead($selectedConversation, $user);
             }
             $messages = $this->visibleMessages($selectedConversation, $user)
-                ->with(['sender:id,name', 'reactions'])
+                ->with(['sender:id,name', 'reactions', 'replyTo.sender:id,name', 'replyTo.hiddenBy:id'])
                 ->orderByDesc('id')->limit(101)->get();
             $hasOlderMessages = $messages->count() > 100;
             $messages = $messages->take(100)->reverse()->values();
         }
 
         $conversations = $user->isAdmin()
-            ? [...$this->conversationSummaries($user, 'mine'), ...$this->conversationSummaries($user, 'team')]
-            : $this->conversationSummaries($user, 'mine');
+            ? [...$this->conversationSummaries($user, 'mine'), ...$this->conversationSummaries($user, 'team'), ...$this->conversationSummaries($user, 'groups')]
+            : [...$this->conversationSummaries($user, 'mine'), ...$this->conversationSummaries($user, 'groups')];
         $readOnlyTeamConversation = $view === 'team' && $selectedConversation !== null;
 
         return Inertia::render('Messages/Index', [
             'conversations' => $conversations,
             'users' => User::query()->where('is_active', true)->where('id', '<>', $user->id)
                 ->orderBy('name')->get(['id', 'name', 'role']),
+            'groupCandidates' => $user->isAdmin()
+                ? User::query()->where('id', '<>', $user->id)->orderBy('name')->get(['id', 'name', 'role', 'is_active'])
+                : [],
             'selectedConversationId' => $selectedConversation?->id,
-            'selectedParticipant' => $selectedConversation && ! $readOnlyTeamConversation ? $this->otherParticipant($selectedConversation, $user) : null,
-            'selectedParticipants' => $readOnlyTeamConversation ? [
-                $this->participantData($selectedConversation->userOne),
-                $this->participantData($selectedConversation->userTwo),
-            ] : [],
-            'selectedConversationView' => $selectedConversation ? $view : null,
+            'selectedParticipant' => $selectedConversation && ! $readOnlyTeamConversation && ! $selectedConversation->isGroup()
+                ? $this->otherParticipant($selectedConversation, $user) : null,
+            'selectedParticipants' => $selectedConversation && ($readOnlyTeamConversation || $selectedConversation->isGroup())
+                ? $this->conversationParticipants($selectedConversation)
+                : [],
+            'selectedGroup' => $selectedConversation?->isGroup() ? $this->groupPayload($selectedConversation, $user) : null,
+            'selectedConversationView' => $selectedConversation ? ($selectedConversation->isGroup() ? 'groups' : $view) : null,
             'messages' => $messages->map(fn (Message $message) => $this->messagePayload($message, $user, $view))->values(),
             'hasOlderMessages' => $hasOlderMessages,
             'unreadCount' => Message::unreadCountFor($user),
@@ -73,24 +81,133 @@ class MessageController extends Controller
         ]);
     }
 
+    public function storeGroup(Request $request): RedirectResponse
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'member_ids' => ['required', 'array', 'min:2'],
+            'member_ids.*' => ['required', 'integer', 'distinct', Rule::exists('users', 'id')->where('is_active', true)],
+            'photo' => ['nullable', 'image', 'max:5120'],
+        ]);
+
+        $photoPath = $request->file('photo')?->store('messages/groups', 'local');
+
+        try {
+            $group = DB::transaction(function () use ($data, $photoPath, $request) {
+                $group = Conversation::query()->create([
+                    'type' => Conversation::TYPE_GROUP,
+                    'name' => trim($data['name']),
+                    'photo_path' => $photoPath,
+                    'created_by' => $request->user()->id,
+                ]);
+                $members = [...array_map('intval', $data['member_ids']), (int) $request->user()->id];
+                $group->members()->sync(array_unique($members));
+
+                return $group;
+            });
+        } catch (\Throwable $exception) {
+            if ($photoPath) {
+                Storage::disk('local')->delete($photoPath);
+            }
+
+            throw $exception;
+        }
+
+        return to_route('messages.index', ['view' => 'groups', 'conversation' => $group->id])
+            ->with('success', 'Groupe créé.');
+    }
+
+    public function updateGroup(Request $request, Conversation $group): RedirectResponse
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        abort_unless($group->isGroup(), 404);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'member_ids' => ['required', 'array', 'min:2'],
+            'member_ids.*' => ['required', 'integer', 'distinct', Rule::exists('users', 'id')->where('is_active', true)],
+            'photo' => ['nullable', 'image', 'max:5120'],
+        ]);
+
+        $newPhotoPath = $request->file('photo')?->store('messages/groups', 'local');
+        $oldPhotoPath = $newPhotoPath ? $group->photo_path : null;
+
+        try {
+            DB::transaction(function () use ($data, $newPhotoPath, $group, $request) {
+                $group->update([
+                    'name' => trim($data['name']),
+                    ...($newPhotoPath ? ['photo_path' => $newPhotoPath] : []),
+                ]);
+                $members = [...array_map('intval', $data['member_ids']), (int) ($group->created_by ?? $request->user()->id)];
+                $members = array_values(array_unique($members));
+                $existingMemberIds = $group->members()->pluck('users.id')->map(fn ($id) => (int) $id)->all();
+                $newMemberIds = array_diff($members, $existingMemberIds);
+                $group->members()->sync($members);
+                $latestMessageId = $group->messages()->max('id');
+                if ($latestMessageId) {
+                    foreach ($newMemberIds as $memberId) {
+                        $group->members()->updateExistingPivot($memberId, ['last_read_message_id' => $latestMessageId]);
+                    }
+                }
+            });
+        } catch (\Throwable $exception) {
+            if ($newPhotoPath) {
+                Storage::disk('local')->delete($newPhotoPath);
+            }
+
+            throw $exception;
+        }
+
+        if ($oldPhotoPath) {
+            Storage::disk('local')->delete($oldPhotoPath);
+        }
+
+        return to_route('messages.index', ['view' => 'groups', 'conversation' => $group->id])
+            ->with('success', 'Groupe mis à jour.');
+    }
+
+    public function destroyGroup(Request $request, Conversation $group): RedirectResponse
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        abort_unless($group->isGroup(), 404);
+
+        $group->delete();
+
+        return to_route('messages.index', ['view' => 'groups'])->with('success', 'Groupe supprimé.');
+    }
+
+    public function groupPhoto(Request $request, Conversation $group)
+    {
+        $group = $this->groupConversationForUser($group->id, $request->user());
+        abort_unless($group->photo_path && Storage::disk('local')->exists($group->photo_path), 404);
+
+        return Storage::disk('local')->response($group->photo_path, null, [
+            'Content-Type' => Storage::disk('local')->mimeType($group->photo_path) ?? 'application/octet-stream',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     public function older(Request $request, Conversation $conversation): JsonResponse
     {
         $user = $request->user();
         $data = $request->validate([
             'before_id' => ['required', 'integer', 'min:1'],
-            'view' => $user->isAdmin() ? ['nullable', Rule::in(['mine', 'team'])] : ['prohibited'],
+            'view' => $this->viewRules($user),
         ]);
-        $view = $user->isAdmin() ? ($data['view'] ?? 'mine') : 'mine';
+        $view = $data['view'] ?? 'mine';
         $readOnlyTeamConversation = $view === 'team';
-        $conversation = $readOnlyTeamConversation
-            ? $this->teamConversationForAdmin($conversation->id, $user)
-            : $this->conversationForUser($conversation->id, $user);
+        $conversation = match ($view) {
+            'team' => $this->teamConversationForAdmin($conversation->id, $user),
+            'groups' => $this->groupConversationForUser($conversation->id, $user),
+            default => $this->conversationForUser($conversation->id, $user),
+        };
         if ($readOnlyTeamConversation) {
             $this->logTeamConversationConsultation($request, $conversation, 'load_older');
         }
         $messages = $this->visibleMessages($conversation, $request->user())
             ->where('id', '<', $data['before_id'])
-            ->with(['sender:id,name', 'reactions'])
+            ->with(['sender:id,name', 'reactions', 'replyTo.sender:id,name', 'replyTo.hiddenBy:id'])
             ->orderByDesc('id')->limit(51)->get();
         $hasMore = $messages->count() > 50;
         $messages = $messages->take(50)->reverse()->values();
@@ -126,12 +243,13 @@ class MessageController extends Controller
 
     public function store(Request $request, Conversation $conversation): RedirectResponse
     {
-        $conversation = $this->conversationForUser($conversation->id, $request->user());
+        $conversation = $this->conversationForMessaging($conversation->id, $request->user());
         $validator = Validator::make($request->all(), [
             'type' => ['nullable', Rule::in(['text', 'sticker'])],
             'body' => ['nullable', 'string', 'max:10000'],
             'sticker_key' => ['nullable', 'string', Rule::in(Message::allowedStickerKeys())],
             'attachment' => ['nullable', 'file', 'max:20480'],
+            'reply_to_id' => ['nullable', 'integer'],
         ], [
             'attachment.max' => 'La pièce jointe ne peut pas dépasser 20 Mo.',
         ]);
@@ -148,6 +266,9 @@ class MessageController extends Controller
             }
         });
         $data = $validator->validate();
+        $replyTo = ! empty($data['reply_to_id'])
+            ? $this->visibleMessages($conversation, $request->user())->findOrFail($data['reply_to_id'])
+            : null;
 
         $file = $data['attachment'] ?? null;
         $path = $file?->store('messages/'.$conversation->id, 'local');
@@ -155,6 +276,7 @@ class MessageController extends Controller
         try {
             DB::transaction(fn () => $conversation->messages()->create([
                 'sender_id' => $request->user()->id,
+                'reply_to_id' => $replyTo?->id,
                 'type' => $data['type'] ?? 'text',
                 'sticker_key' => ($data['type'] ?? 'text') === 'sticker' ? $data['sticker_key'] : null,
                 'body' => ($data['type'] ?? 'text') === 'sticker' ? null : (filled($data['body'] ?? null) ? trim($data['body']) : null),
@@ -174,22 +296,39 @@ class MessageController extends Controller
         return back()->with('success', 'Message envoyé.');
     }
 
+    public function updateMessage(Request $request, Message $message): RedirectResponse
+    {
+        $message = $this->messageForUser($message->id, $request->user());
+        abort_unless((int) $message->sender_id === (int) $request->user()->id, 403);
+        abort_if($message->deleted_for_everyone_at !== null || $message->type === 'sticker', 404);
+        $data = $request->validate(['body' => ['required', 'string', 'max:10000']]);
+
+        $message->update([
+            'body' => trim($data['body']),
+            'edited_at' => now(),
+        ]);
+
+        return back()->with('success', 'Message modifié.');
+    }
+
     public function updates(Request $request): JsonResponse
     {
         $data = $request->validate([
             'conversation' => ['nullable', 'integer'],
             'after_id' => ['nullable', 'integer', 'min:0'],
             'message_ids' => ['nullable', 'string', 'max:10000'],
-            'view' => $request->user()->isAdmin() ? ['nullable', Rule::in(['mine', 'team'])] : ['prohibited'],
+            'view' => $this->viewRules($request->user()),
         ]);
         $user = $request->user();
-        $view = $user->isAdmin() ? ($data['view'] ?? 'mine') : 'mine';
+        $view = $data['view'] ?? 'mine';
         $readOnlyTeamConversation = $view === 'team';
         $conversation = null;
         if (! empty($data['conversation'])) {
-            $conversation = $readOnlyTeamConversation
-                ? $this->teamConversationForAdmin($data['conversation'], $user)
-                : $this->conversationForUser($data['conversation'], $user);
+            $conversation = match ($view) {
+                'team' => $this->teamConversationForAdmin($data['conversation'], $user),
+                'groups' => $this->groupConversationForUser($data['conversation'], $user),
+                default => $this->conversationForUser($data['conversation'], $user),
+            };
         }
         $newMessages = collect();
         $readMessageIds = [];
@@ -200,19 +339,23 @@ class MessageController extends Controller
             $afterId = $nextAfter;
             $newMessages = $this->visibleMessages($conversation, $user)
                 ->where('id', '>', $afterId)
-                ->with(['sender:id,name', 'reactions'])
+                ->with(['sender:id,name', 'reactions', 'replyTo.sender:id,name', 'replyTo.hiddenBy:id'])
                 ->orderBy('id')->limit(100)->get();
 
             $now = now();
             $incomingIds = $newMessages->filter(fn (Message $message) => (int) $message->sender_id !== (int) $user->id && $message->read_at === null
             )->modelKeys();
             if ($incomingIds !== [] && ! $readOnlyTeamConversation) {
-                $conversation->messages()->whereIn('id', $incomingIds)->update(['read_at' => $now]);
-                $newMessages->each(function (Message $message) use ($incomingIds, $now) {
-                    if (in_array($message->id, $incomingIds, true)) {
-                        $message->setAttribute('read_at', $now);
-                    }
-                });
+                if ($conversation->isGroup()) {
+                    $this->markGroupAsRead($conversation, $user);
+                } else {
+                    $conversation->messages()->whereIn('id', $incomingIds)->update(['read_at' => $now]);
+                    $newMessages->each(function (Message $message) use ($incomingIds, $now) {
+                        if (in_array($message->id, $incomingIds, true)) {
+                            $message->setAttribute('read_at', $now);
+                        }
+                    });
+                }
             }
 
             $latestConversationMessageId = (int) ($conversation->messages()->max('id') ?? $afterId);
@@ -220,7 +363,7 @@ class MessageController extends Controller
                 ? (int) $newMessages->last()->id
                 : max($afterId, $latestConversationMessageId);
 
-            $readMessageIds = $readOnlyTeamConversation ? [] : $this->visibleMessages($conversation, $user)
+            $readMessageIds = $readOnlyTeamConversation || $conversation->isGroup() ? [] : $this->visibleMessages($conversation, $user)
                 ->where('sender_id', $user->id)->whereNotNull('read_at')
                 ->orderByDesc('id')->limit(100)->pluck('id')->map(fn ($id) => (int) $id)->all();
             $deletedMessageIds = $conversation->messages()->whereNotNull('deleted_for_everyone_at')
@@ -230,7 +373,8 @@ class MessageController extends Controller
                 ->filter(fn ($id) => ctype_digit($id))
                 ->map(fn ($id) => (int) $id)
                 ->unique()->take(500)->values();
-            $reactionStateQuery = $this->visibleMessages($conversation, $user)->with('reactions');
+            $reactionStateQuery = $this->visibleMessages($conversation, $user)
+                ->with(['reactions', 'sender:id,name', 'replyTo.sender:id,name', 'replyTo.hiddenBy:id']);
             if ($requestedMessageIds->isNotEmpty()) {
                 $reactionStateQuery->whereIn('id', $requestedMessageIds);
             } else {
@@ -240,14 +384,15 @@ class MessageController extends Controller
                 ->map(fn (Message $message) => [
                     'id' => $message->id,
                     'reactions' => $this->reactionPayload($message, $user),
+                    'message' => $this->messagePayload($message, $user, $view),
                 ])->values();
         } else {
             $reactionStates = collect();
         }
 
         $conversations = $user->isAdmin()
-            ? [...$this->conversationSummaries($user, 'mine'), ...$this->conversationSummaries($user, 'team')]
-            : $this->conversationSummaries($user, 'mine');
+            ? [...$this->conversationSummaries($user, 'mine'), ...$this->conversationSummaries($user, 'team'), ...$this->conversationSummaries($user, 'groups')]
+            : [...$this->conversationSummaries($user, 'mine'), ...$this->conversationSummaries($user, 'groups')];
 
         return response()->json([
             'conversations' => $conversations,
@@ -377,11 +522,28 @@ class MessageController extends Controller
             ->findOrFail($conversationId);
     }
 
+    private function groupConversationForUser(int|string $conversationId, User $user): Conversation
+    {
+        return Conversation::query()->where('type', Conversation::TYPE_GROUP)
+            ->when(! $user->isAdmin(), fn (Builder $groups) => $groups->whereHas('members', fn (Builder $members) => $members->where('users.id', $user->id)))
+            ->with(['members:id,name,role'])
+            ->findOrFail($conversationId);
+    }
+
+    private function conversationForMessaging(int|string $conversationId, User $user): Conversation
+    {
+        $conversation = Conversation::query()->findOrFail($conversationId);
+
+        return $conversation->isGroup()
+            ? $this->groupConversationForUser($conversationId, $user)
+            : $this->conversationForUser($conversationId, $user);
+    }
+
     private function teamConversationForAdmin(int|string $conversationId, User $user): Conversation
     {
         abort_unless($user->isAdmin(), 404);
 
-        return Conversation::query()
+        return Conversation::query()->where('type', Conversation::TYPE_DIRECT)
             ->whereHas('userOne', fn (Builder $participant) => $participant->where('role', 'collaborator'))
             ->whereHas('userTwo', fn (Builder $participant) => $participant->where('role', 'collaborator'))
             ->with(['userOne:id,name,role', 'userTwo:id,name,role'])
@@ -391,16 +553,32 @@ class MessageController extends Controller
     private function readerView(Request $request, User $user): string
     {
         $data = $request->validate([
-            'view' => $user->isAdmin() ? ['nullable', Rule::in(['mine', 'team'])] : ['prohibited'],
+            'view' => $this->viewRules($user),
         ]);
 
-        return $user->isAdmin() ? ($data['view'] ?? 'mine') : 'mine';
+        return $data['view'] ?? 'mine';
+    }
+
+    private function viewRules(User $user): array
+    {
+        return $user->isAdmin()
+            ? ['nullable', Rule::in(['mine', 'team', 'groups'])]
+            : ['nullable', Rule::in(['mine', 'groups'])];
     }
 
     private function messageForUser(int|string $messageId, User $user): Message
     {
-        return Message::query()->whereHas('conversation', fn (Builder $conversations) => $conversations->forParticipant($user))
-            ->visibleTo($user)->findOrFail($messageId);
+        $message = Message::query()->visibleTo($user)->with('conversation')->findOrFail($messageId);
+        $conversation = $message->conversation;
+        abort_unless($conversation, 404);
+
+        if ($conversation->isGroup()) {
+            $this->groupConversationForUser($conversation->id, $user);
+        } else {
+            $this->conversationForUser($conversation->id, $user);
+        }
+
+        return $message;
     }
 
     private function messageForReader(int|string $messageId, User $user, string $view): Message
@@ -439,54 +617,141 @@ class MessageController extends Controller
             ->update(['read_at' => now()]);
     }
 
+    private function markGroupAsRead(Conversation $conversation, User $user): void
+    {
+        if ($conversation->members()->where('users.id', $user->id)->exists()) {
+            $conversation->members()->updateExistingPivot($user->id, [
+                'last_read_message_id' => $conversation->messages()->max('id'),
+            ]);
+        }
+    }
+
     /** @return array<int, array<string, mixed>> */
     private function conversationSummaries(User $user, string $view = 'mine'): array
     {
         $teamView = $view === 'team';
+        $groupView = $view === 'groups';
         abort_unless(! $teamView || $user->isAdmin(), 403);
 
-        $query = Conversation::query()->with(['userOne:id,name,role', 'userTwo:id,name,role']);
-        if ($teamView) {
-            $query->whereHas('userOne', fn (Builder $users) => $users->where('role', 'collaborator'))
+        $query = Conversation::query();
+        if ($groupView) {
+            $query->where('type', Conversation::TYPE_GROUP)
+                ->when(! $user->isAdmin(), fn (Builder $groups) => $groups->whereHas('members', fn (Builder $members) => $members->where('users.id', $user->id)))
+                ->with(['members:id,name,role']);
+        } elseif ($teamView) {
+            $query->where('type', Conversation::TYPE_DIRECT)
+                ->with(['userOne:id,name,role', 'userTwo:id,name,role'])
+                ->whereHas('userOne', fn (Builder $users) => $users->where('role', 'collaborator'))
                 ->whereHas('userTwo', fn (Builder $users) => $users->where('role', 'collaborator'));
         } else {
-            $query->forParticipant($user);
+            $query->with(['userOne:id,name,role', 'userTwo:id,name,role'])
+                ->forParticipant($user);
         }
 
-        $conversations = $query->withCount(['messages as unread_count' => fn (Builder $messages) => $messages
-            ->when(! $teamView, fn (Builder $scope) => $scope->where('sender_id', '<>', $user->id))
-            ->whereNull('read_at')
-            ->whereNull('deleted_for_everyone_at')
-            ->when(! $teamView, fn (Builder $scope) => $scope->whereDoesntHave('hiddenBy', fn (Builder $users) => $users->where('users.id', $user->id)))])
-            ->get();
+        if ($groupView) {
+            $conversations = $query->get();
+            $unreadCounts = $this->groupUnreadCounts($conversations->modelKeys(), $user);
+            $conversations->each(fn (Conversation $conversation) => $conversation->setAttribute('unread_count', $unreadCounts[$conversation->id] ?? 0));
+        } else {
+            $conversations = $query->withCount(['messages as unread_count' => fn (Builder $messages) => $messages
+                ->when(! $teamView, fn (Builder $scope) => $scope->where('sender_id', '<>', $user->id))
+                ->whereNull('read_at')
+                ->whereNull('deleted_for_everyone_at')
+                ->when(! $teamView, fn (Builder $scope) => $scope->whereDoesntHave('hiddenBy', fn (Builder $users) => $users->where('users.id', $user->id)))])
+                ->get();
+        }
+
         $latestMessageIds = Message::query()->visibleTo($user)
             ->whereIn('conversation_id', $conversations->modelKeys())
             ->selectRaw('MAX(id)')
             ->groupBy('conversation_id');
-        $latestMessages = Message::query()->whereIn('id', $latestMessageIds)->get()->keyBy('conversation_id');
+        $latestMessages = Message::query()->whereIn('id', $latestMessageIds)->with('sender:id,name')->get()->keyBy('conversation_id');
 
         return $conversations
             ->sortByDesc(fn (Conversation $conversation) => $latestMessages->get($conversation->id)?->created_at ?? $conversation->updated_at)
             ->values()
-            ->map(function (Conversation $conversation) use ($user, $latestMessages, $teamView, $view) {
+            ->map(function (Conversation $conversation) use ($user, $latestMessages, $teamView, $groupView, $view) {
                 $latest = $latestMessages->get($conversation->id);
+                $participants = $groupView
+                    ? $conversation->members->map(fn (User $member) => $this->participantData($member))->all()
+                    : ($teamView ? [
+                        $this->participantData($conversation->userOne),
+                        $this->participantData($conversation->userTwo),
+                    ] : []);
 
                 return [
                     'id' => $conversation->id,
+                    'type' => $conversation->type,
                     'view' => $view,
-                    'participant' => $teamView ? null : $this->otherParticipant($conversation, $user),
-                    'participants' => $teamView ? [
-                        $this->participantData($conversation->userOne),
-                        $this->participantData($conversation->userTwo),
-                    ] : [],
+                    'name' => $groupView ? $conversation->name : null,
+                    'photo_url' => $groupView && $conversation->photo_path
+                        ? route('messages.groups.photo', $conversation).'?v='.$conversation->updated_at?->getTimestamp()
+                        : null,
+                    'participant' => $teamView || $groupView ? null : $this->otherParticipant($conversation, $user),
+                    'participants' => $participants,
                     'unread_count' => (int) $conversation->unread_count,
                     'latest_message' => $user->isAdmin() || ! $latest ? null : [
                         'body' => $latest->body ?? ($latest->sticker_key ? 'Autocollant' : null),
                         'attachment_name' => $latest->attachment_name,
+                        'sender_name' => $groupView ? ($latest->sender?->name ?? 'Membre') : null,
                         'created_at' => $latest->created_at?->toIso8601String(),
                     ],
                 ];
             })->all();
+    }
+
+    /**
+     * @param  array<int, int|string>  $conversationIds
+     * @return array<int, int>
+     */
+    private function groupUnreadCounts(array $conversationIds, User $user): array
+    {
+        if ($conversationIds === []) {
+            return [];
+        }
+
+        return DB::table('messages as group_messages')
+            ->join('conversation_participants as participants', 'participants.conversation_id', '=', 'group_messages.conversation_id')
+            ->whereIn('group_messages.conversation_id', $conversationIds)
+            ->where('participants.user_id', $user->id)
+            ->where('group_messages.sender_id', '<>', $user->id)
+            ->whereNull('group_messages.deleted_for_everyone_at')
+            ->where(fn ($query) => $query->whereNull('participants.last_read_message_id')
+                ->orWhereColumn('group_messages.id', '>', 'participants.last_read_message_id'))
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')
+                ->from('message_user_deletions')
+                ->whereColumn('message_user_deletions.message_id', 'group_messages.id')
+                ->where('message_user_deletions.user_id', $user->id))
+            ->groupBy('group_messages.conversation_id')
+            ->selectRaw('group_messages.conversation_id, COUNT(*) AS unread_count')
+            ->pluck('unread_count', 'conversation_id')
+            ->map(fn ($count) => (int) $count)
+            ->all();
+    }
+
+    /** @return array<int, array<string, int|string|null>> */
+    private function conversationParticipants(Conversation $conversation): array
+    {
+        if ($conversation->isGroup()) {
+            return $conversation->members->map(fn (User $member) => $this->participantData($member))->filter()->values()->all();
+        }
+
+        return [
+            $this->participantData($conversation->userOne),
+            $this->participantData($conversation->userTwo),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function groupPayload(Conversation $group, User $user): array
+    {
+        return [
+            'id' => $group->id,
+            'name' => $group->name,
+            'photo_url' => $group->photo_path ? route('messages.groups.photo', $group).'?v='.$group->updated_at?->getTimestamp() : null,
+            'member_count' => $group->members->count(),
+            'can_manage' => $user->isAdmin(),
+        ];
     }
 
     /** @return array<string, int|string>|null */
@@ -513,6 +778,10 @@ class MessageController extends Controller
     private function messagePayload(Message $message, User $user, string $view = 'mine'): array
     {
         $deleted = $message->deleted_for_everyone_at !== null;
+        $replyTo = $message->replyTo;
+        if ($replyTo && $replyTo->relationLoaded('hiddenBy') && $replyTo->hiddenBy->contains('id', $user->id)) {
+            $replyTo = null;
+        }
         $mime = $message->attachment_mime;
         $attachmentRouteParameters = $view === 'team'
             ? ['message' => $message->id, 'view' => 'team']
@@ -528,6 +797,12 @@ class MessageController extends Controller
             'type' => $message->type ?? 'text',
             'sticker_key' => $deleted ? null : $message->sticker_key,
             'body' => $deleted ? null : $message->body,
+            'reply_to' => $replyTo ? [
+                'id' => $replyTo->id,
+                'sender_name' => $replyTo->sender?->name ?? 'Compte supprimé',
+                'body' => $replyTo->deleted_for_everyone_at ? 'Message supprimé' : ($replyTo->body ?? $replyTo->attachment_name ?? ($replyTo->sticker_key ? 'Autocollant' : 'Message')),
+            ] : null,
+            'edited_at' => $message->edited_at?->toIso8601String(),
             'attachment_name' => $deleted ? null : $message->attachment_name,
             'attachment_mime' => $deleted ? null : $mime,
             'attachment_size' => $deleted ? null : $message->attachment_size,

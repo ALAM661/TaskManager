@@ -13,8 +13,16 @@ class DeleteUserAccount
     public function handle(User $user): void
     {
         $conversationIds = Conversation::query()->forParticipant($user)->pluck('id');
-        $attachmentPaths = Message::query()->whereIn('conversation_id', $conversationIds)
-            ->whereNotNull('attachment_path')->pluck('attachment_path')->all();
+        $groupConversationIds = DB::table('conversation_participants')
+            ->join('conversations', 'conversations.id', '=', 'conversation_participants.conversation_id')
+            ->where('conversation_participants.user_id', $user->id)
+            ->where('conversations.type', Conversation::TYPE_GROUP)
+            ->pluck('conversations.id');
+        $attachmentPaths = Message::query()->whereNotNull('attachment_path')
+            ->where(fn ($messages) => $messages->whereIn('conversation_id', $conversationIds)
+                ->orWhere(fn ($groupMessages) => $groupMessages->whereIn('conversation_id', $groupConversationIds)
+                    ->where('sender_id', $user->id)))
+            ->pluck('attachment_path')->all();
 
         DB::transaction(function () use ($user) {
             DB::table('projects')->where('user_id', $user->id)->update([

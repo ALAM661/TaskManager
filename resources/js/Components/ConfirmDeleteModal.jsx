@@ -26,6 +26,7 @@ export default function ConfirmDeleteModal({ task, projectName, className = '', 
             preserveState: true,
             onSuccess: () => {
                 setOpen(false);
+                window.dispatchEvent(new Event('task-deadline-notifications:refresh'));
                 onDeleted?.(task);
             },
             onFinish: () => setProcessing(false),

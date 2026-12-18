@@ -32,6 +32,7 @@ class TaskController extends Controller
             ],
             'due_date' => ['nullable', 'date_format:Y-m-d'],
             'view' => ['nullable', Rule::in(['table', 'kanban'])],
+            'open_task' => ['nullable', 'integer'],
         ]);
 
         $tasks = Task::query()->with(['project:id,name,user_id', 'user:id,name'])
@@ -57,6 +58,12 @@ class TaskController extends Controller
         }
 
         $paginatedTasks = $tasks->latest()->paginate(5)->withQueryString();
+        $openTask = null;
+
+        if (! empty($validated['open_task'])) {
+            $openTask = Task::query()->with(['project:id,name', 'user:id,name'])->findOrFail($validated['open_task']);
+            abort_unless($isAdmin || $openTask->user_id === $request->user()->id, 403);
+        }
 
         return Inertia::render('Tasks/Index', [
             'tasks' => $paginatedTasks->items(),
@@ -69,6 +76,7 @@ class TaskController extends Controller
             ],
             'projects' => $projects->with('user:id,name')->orderBy('name')->get(['id', 'name', 'user_id']),
             'isAdmin' => $isAdmin,
+            'openTask' => $openTask,
             'filters' => [
                 'search' => $validated['search'] ?? '',
                 'status' => $validated['status'] ?? '',

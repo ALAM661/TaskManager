@@ -9,6 +9,7 @@ use App\Http\Controllers\MessageController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\TaskController;
+use App\Http\Controllers\TaskDeadlineNotificationController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -18,13 +19,21 @@ Route::get('/', function () {
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
     Route::get('/tasks', [TaskController::class, 'index'])->name('tasks.index');
+    Route::get('/task-deadline-notifications', [TaskDeadlineNotificationController::class, 'index'])->middleware('throttle:120,1')->name('task-deadline-notifications.index');
+    Route::post('/task-deadline-notifications/{notification}/read', [TaskDeadlineNotificationController::class, 'markRead'])->middleware('throttle:120,1')->name('task-deadline-notifications.read');
+    Route::post('/task-deadline-notifications/read-all', [TaskDeadlineNotificationController::class, 'markAllRead'])->middleware('throttle:30,1')->name('task-deadline-notifications.read-all');
     Route::get('/history', [HistoryController::class, 'index'])->name('history.index');
     Route::get('/messages', [MessageController::class, 'index'])->name('messages.index');
     Route::get('/messages/conversations/{conversation}/older', [MessageController::class, 'older'])->middleware('throttle:60,1')->name('messages.older');
     Route::get('/messages/updates', [MessageController::class, 'updates'])->middleware('throttle:120,1')->name('messages.updates');
     Route::get('/messages/unread-count', [MessageController::class, 'unreadCount'])->middleware('throttle:120,1')->name('messages.unread-count');
+    Route::get('/messages/groups/{group}/photo', [MessageController::class, 'groupPhoto'])->name('messages.groups.photo');
+    Route::post('/messages/groups', [MessageController::class, 'storeGroup'])->middleware('admin')->name('messages.groups.store');
+    Route::patch('/messages/groups/{group}', [MessageController::class, 'updateGroup'])->middleware('admin')->name('messages.groups.update');
+    Route::delete('/messages/groups/{group}', [MessageController::class, 'destroyGroup'])->middleware('admin')->name('messages.groups.destroy');
     Route::post('/messages/conversations', [MessageController::class, 'storeConversation'])->middleware('throttle:30,1')->name('messages.conversations.store');
     Route::post('/messages/conversations/{conversation}/messages', [MessageController::class, 'store'])->middleware('throttle:30,1')->name('messages.store');
+    Route::patch('/messages/{message}', [MessageController::class, 'updateMessage'])->middleware('throttle:30,1')->name('messages.update');
     Route::post('/messages/{message}/reactions', [MessageController::class, 'toggleReaction'])->middleware('throttle:60,1')->name('messages.reactions.toggle');
     Route::post('/messages/{message}/delete-for-me', [MessageController::class, 'deleteForMe'])->middleware('throttle:30,1')->name('messages.delete-for-me');
     Route::post('/messages/{message}/delete-for-everyone', [MessageController::class, 'deleteForEveryone'])->middleware('throttle:30,1')->name('messages.delete-for-everyone');

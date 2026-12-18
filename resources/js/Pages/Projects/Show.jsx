@@ -64,13 +64,19 @@ export default function ProjectShow({ project, isAdmin, today, todayTasks, upcom
     const closeForm = () => { setShowForm(false); setEditing(null); reset(); };
     const submit = (event) => {
         event.preventDefault();
-        const options = { onSuccess: closeForm };
+        const options = {
+            onSuccess: () => {
+                window.dispatchEvent(new Event('task-deadline-notifications:refresh'));
+                closeForm();
+            },
+        };
         editing ? patch(route('tasks.update', editing.id), options) : post(route('tasks.store'), options);
     };
     const changeStatus = (task, status) => {
         setUpdatingTask(task.id);
         router.patch(route('tasks.status', task.id), { status }, {
             preserveScroll: true,
+            onSuccess: () => window.dispatchEvent(new Event('task-deadline-notifications:refresh')),
             onFinish: () => setUpdatingTask(null),
         });
     };
@@ -275,7 +281,10 @@ function QuickTaskInput({ projectId, projectName, date, status, placeholder }) {
         event.preventDefault();
         post(route('tasks.store'), {
             preserveScroll: true,
-            onSuccess: () => reset('title'),
+            onSuccess: () => {
+                window.dispatchEvent(new Event('task-deadline-notifications:refresh'));
+                reset('title');
+            },
         });
     };
 

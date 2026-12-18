@@ -16,7 +16,7 @@ const dateLabel = (date) => date ? new Date(`${date.slice(0, 10)}T00:00:00`).toL
 const blankTask = { title: '', description: '', status: 'todo', priority: 'normal', due_date: '', project_id: '' };
 const initials = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
 
-export default function TasksIndex({ tasks, pagination, projects, isAdmin, filters }) {
+export default function TasksIndex({ tasks, pagination, projects, isAdmin, filters, openTask = null }) {
     const currentUserId = usePage().props.auth.user.id;
     const [editing, setEditing] = useState(null);
     const [viewingTask, setViewingTask] = useState(null);
@@ -25,6 +25,10 @@ export default function TasksIndex({ tasks, pagination, projects, isAdmin, filte
     const [view, setView] = useState(filters.view || 'table');
     const [criteria, setCriteria] = useState(filters);
     const { data, setData, post, patch, processing, errors, reset } = useForm(blankTask);
+
+    useEffect(() => {
+        if (openTask) setViewingTask(openTask);
+    }, [openTask]);
 
     useEffect(() => {
         if (!viewingTask) return undefined;
@@ -65,13 +69,19 @@ export default function TasksIndex({ tasks, pagination, projects, isAdmin, filte
     const closeForm = () => { setShowForm(false); setEditing(null); reset(); };
     const submitTask = (event) => {
         event.preventDefault();
-        const options = { onSuccess: closeForm };
+        const options = {
+            onSuccess: () => {
+                window.dispatchEvent(new Event('task-deadline-notifications:refresh'));
+                closeForm();
+            },
+        };
         if (editing) patch(route('tasks.update', editing.id), options);
         else post(route('tasks.store'), options);
     };
     const updateStatus = (task, status) => router.patch(route('tasks.status', task.id), { status }, {
         preserveScroll: true,
         onSuccess: () => {
+            window.dispatchEvent(new Event('task-deadline-notifications:refresh'));
             setViewingTask((current) => current?.id === task.id ? { ...current, status } : current);
             if (status === 'done') setToast('Tâche terminée avec succès');
             else if (task.status === 'done') setToast('Tâche rouverte avec succès');
