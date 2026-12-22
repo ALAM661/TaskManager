@@ -35,4 +35,15 @@ return [
         ],
     ],
 
+    'openai' => [
+        'api_key' => env('OPENAI_API_KEY'),
+        'model' => env('OPENAI_MODEL', 'gpt-4.1-mini'),
+        'timeout' => max(1, (int) env('OPENAI_TIMEOUT', 60)),
+        'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
+    ],
+
+    'copilot' => [
+        'enabled' => filter_var(env('COPILOT_ENABLED', true), FILTER_VALIDATE_BOOL),
+    ],
+
 ];

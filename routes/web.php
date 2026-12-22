@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\CollaboratorController;
 use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\CopilotController;
 use App\Http\Controllers\DailyReportController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\HistoryController;
@@ -23,6 +24,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/task-deadline-notifications/{notification}/read', [TaskDeadlineNotificationController::class, 'markRead'])->middleware('throttle:120,1')->name('task-deadline-notifications.read');
     Route::post('/task-deadline-notifications/read-all', [TaskDeadlineNotificationController::class, 'markAllRead'])->middleware('throttle:30,1')->name('task-deadline-notifications.read-all');
     Route::get('/history', [HistoryController::class, 'index'])->name('history.index');
+    Route::get('/copilot', [CopilotController::class, 'index'])->name('copilot.index');
+    Route::get('/copilot/conversations/{conversation}', [CopilotController::class, 'show'])->middleware('throttle:60,1')->name('copilot.conversations.show');
+    Route::post('/copilot/chat', [CopilotController::class, 'chat'])->middleware('throttle:30,1')->name('copilot.chat');
+    Route::delete('/copilot/conversations/{conversation}', [CopilotController::class, 'destroy'])->middleware('throttle:60,1')->name('copilot.conversations.destroy');
     Route::get('/messages', [MessageController::class, 'index'])->name('messages.index');
     Route::get('/messages/conversations/{conversation}/older', [MessageController::class, 'older'])->middleware('throttle:60,1')->name('messages.older');
     Route::get('/messages/updates', [MessageController::class, 'updates'])->middleware('throttle:120,1')->name('messages.updates');

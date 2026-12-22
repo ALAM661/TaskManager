@@ -43,6 +43,11 @@ class User extends Authenticatable
         return $this->hasMany(DailyReport::class);
     }
 
+    public function copilotConversations(): HasMany
+    {
+        return $this->hasMany(CopilotConversation::class);
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === 'admin';

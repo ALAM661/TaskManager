@@ -1,7 +1,7 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     Activity, Archive, Bell, Check, CheckCheck, CheckSquare2, ChevronDown, Clock3, FolderKanban,
-    LayoutDashboard, MessageCircle, FileText, LogOut, Menu, Plus, Settings2, ShieldCheck, UsersRound, X,
+    LayoutDashboard, MessageCircle, FileText, LogOut, Menu, Plus, Settings2, ShieldCheck, Sparkles, UsersRound, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -117,6 +117,7 @@ export default function AuthenticatedLayout({ children }) {
         { label: 'Messages', href: route('messages.index'), active: route().current('messages.*'), icon: MessageCircle },
         ...(user.role === 'collaborator' ? [{ label: 'Mes rapports', href: route('reports.index'), active: route().current('reports.*'), icon: FileText }] : []),
         { label: 'Historique', href: route('history.index'), active: route().current('history.*'), icon: Archive },
+        { label: 'Carrez Copilot', href: route('copilot.index'), active: route().current('copilot.*'), icon: Sparkles },
         ...(user.role === 'admin' ? [
             { label: 'Équipe', href: route('admin.collaborators.index'), active: route().current('admin.collaborators.*'), icon: UsersRound, section: 'ADMINISTRATION' },
             { label: 'Utilisateurs', href: route('admin.users.index'), active: route().current('admin.users.*'), icon: ShieldCheck },
@@ -193,7 +194,7 @@ export default function AuthenticatedLayout({ children }) {
                         {nav.map(({ label, href, active, icon: Icon, section }, index) => <div key={label}>
                             {section && index > 0 && <div className="mb-2 mt-7 px-3 text-[10px] font-bold tracking-[0.16em] text-blue-200/55">{section}</div>}
                             <Link href={href} onClick={() => setMobileOpen(false)} className={`group flex items-center gap-3 rounded-xl px-3 py-3 text-[13px] font-medium transition ${active ? 'bg-[#2563EB] text-white shadow-lg shadow-blue-950/20' : 'text-blue-100/75 hover:bg-white/8 hover:text-white'}`}>
-                                <Icon size={18} strokeWidth={active ? 2.3 : 1.8} /><span>{label}</span>{label === 'Mes tâches' && <span className="ml-auto rounded-md bg-white/10 px-2 py-0.5 text-[10px] text-blue-100">Kanban</span>}{label === 'Messages' && unreadMessages > 0 && <span className="ml-auto min-w-5 rounded-full bg-rose-500 px-1.5 py-0.5 text-center text-[10px] font-bold text-white">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}
+                                <Icon size={18} strokeWidth={active ? 2.3 : 1.8} /><span>{label}</span>{label === 'Mes tâches' && <span className="ml-auto rounded-md bg-white/10 px-2 py-0.5 text-[10px] text-blue-100">Kanban</span>}{label === 'Carrez Copilot' && <span className="ml-auto rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-blue-100">IA</span>}{label === 'Messages' && unreadMessages > 0 && <span className="ml-auto min-w-5 rounded-full bg-rose-500 px-1.5 py-0.5 text-center text-[10px] font-bold text-white">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}
                             </Link>
                         </div>)}
                     </nav>
